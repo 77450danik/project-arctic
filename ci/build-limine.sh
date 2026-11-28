@@ -1,8 +1,11 @@
 #!/bin/bash
 # Limine's x86-64 UEFI loader with Arctic's patches (runtime/limine), at the
-# version of the limine package installed, whose host tool enrolls the
-# config hash into it (sign-efi.sh). Arch's own build stops at a prompt on
-# laptops whose firmware refuses TPM measurements.
+# version they are made for (LIMINE_VERSION). It used to follow the limine
+# package installed, and every update of Arch's package broke the patches
+# (2026-11: 12.9.2 in one place, 12.11 in another, neither took both); the
+# package's host tool still enrolls the config hash into it (sign-efi.sh),
+# the same in all of 12.x. Arch's own build stops at a prompt on laptops
+# whose firmware refuses TPM measurements.
 # usage: build-limine.sh <out dir>  -> <out dir>/BOOTX64.EFI
 # A build is kept in LIMINE_CACHE (default ~/.cache/arctic-limine) by
 # version and patches, so it is made once.
@@ -10,7 +13,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEST=${1:?usage: build-limine.sh <out dir>}
-VER=$(limine --version | awk '{print $NF; exit}')
+VER=${LIMINE_VERSION:-12.9.6}  # both patches apply to 12.9.5 and 12.9.6
 PATCHES=$(cat "$ROOT"/runtime/limine/*.patch | sha256sum | cut -c1-16)
 CACHE=${LIMINE_CACHE:-$HOME/.cache/arctic-limine}/$VER-$PATCHES
 mkdir -p "$DEST"

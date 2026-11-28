@@ -8,6 +8,8 @@ on:
       - "site/**"
       - ".github/workflows/pages.yml"
       - "README.md"
+      - "tools/usb-creator/**"   # a Windows program built on its own (build.cmd)
+      - "tools/site-bg/**"
   workflow_dispatch:
 
 # Each kind of job waits for the same job of an earlier push instead of

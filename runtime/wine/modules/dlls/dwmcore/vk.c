@@ -59,6 +59,7 @@
 
 #include "compositor.h"
 #include "vk_shaders.h"
+#include "acrylic_noise.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(dwm);
 
@@ -72,7 +73,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwm);
 #define FORMAT        VK_FORMAT_B8G8R8A8_UNORM  /* XRGB8888 and ARGB8888 of DRM and of GDI */
 #define WAIT_NS       5000000000ull
 
-enum { SAMPLER_LINEAR, SAMPLER_NEAREST, SAMPLER_MIP, SAMPLER_COUNT };
+enum { SAMPLER_LINEAR, SAMPLER_NEAREST, SAMPLER_MIP, SAMPLER_REPEAT, SAMPLER_COUNT };
 enum { PIPE_TEXTURE, PIPE_COLOR, PIPE_ACRYLIC, PIPE_SHADOW, PIPE_OUTLINE, PIPE_DOWN, PIPE_UP, PIPE_COUNT };
 
 /* how a monitor gets its frames, from the best way down */
@@ -227,6 +228,7 @@ static struct blur_chain
 static uint32_t blur_clock;
 
 static struct texture *cursor_texture, *capture_target;
+static struct texture *noise_texture;  /* the acrylic's grain, uploaded on first use */
 static unsigned        cursor_texture_serial;
 
 /**********************************************************************
@@ -905,6 +907,12 @@ static void draw( int pipeline, struct texture *t, int sampler, const struct pus
         bound_pipeline = pipeline;
     }
     if (set) vkCmdBindDescriptorSets( draw_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0, 1, &set, 0, NULL );
+    if (pipeline == PIPE_ACRYLIC)  /* its second texture: the grain, tiled */
+    {
+        VkDescriptorSet noise = noise_texture ? texture_set( noise_texture, SAMPLER_REPEAT ) : VK_NULL_HANDLE;
+        if (!noise) noise = set;  /* never unbound; the shader reads it only for acrylic */
+        if (noise) vkCmdBindDescriptorSets( draw_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 1, 1, &noise, 0, NULL );
+    }
     vkCmdPushConstants( draw_cmd, pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                         0, sizeof(*pc), pc );
     vkCmdDraw( draw_cmd, 4, 1, 0, 0 );
@@ -1040,7 +1048,7 @@ static void shutdown_vk(void)
     }
     gpu_outputs = NULL;
     memset( blur_chains, 0, sizeof(blur_chains) );
-    cursor_texture = capture_target = NULL;
+    cursor_texture = capture_target = noise_texture = NULL;
     in_frame = pass_open = false;
     acquired_count = 0;
 
@@ -1333,11 +1341,12 @@ static bool init_drawing(void)
         .pBindings = &binding,
     };
     VkPushConstantRange range = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct push) };
+    VkDescriptorSetLayout set_layouts[2];  /* the texture drawn; the acrylic's grain */
     VkPipelineLayoutCreateInfo layout_info =
     {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1,
-        .pSetLayouts = &set_layout,
+        .setLayoutCount = 2,
+        .pSetLayouts = set_layouts,
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &range,
     };
@@ -1359,6 +1368,7 @@ static bool init_drawing(void)
 
     if (vkCreateRenderPass( device, &pass_info, NULL, &render_pass ) != VK_SUCCESS) return false;
     if (vkCreateDescriptorSetLayout( device, &set_info, NULL, &set_layout ) != VK_SUCCESS) return false;
+    set_layouts[0] = set_layouts[1] = set_layout;
     if (vkCreatePipelineLayout( device, &layout_info, NULL, &pipeline_layout ) != VK_SUCCESS) return false;
 
     sampler_info.magFilter = sampler_info.minFilter = VK_FILTER_LINEAR;
@@ -1371,6 +1381,8 @@ static bool init_drawing(void)
     sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     sampler_info.maxLod = 0;
     if (vkCreateSampler( device, &sampler_info, NULL, &samplers[SAMPLER_NEAREST] ) != VK_SUCCESS) return false;
+    sampler_info.addressModeU = sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;  /* the grain, tiled */
+    if (vkCreateSampler( device, &sampler_info, NULL, &samplers[SAMPLER_REPEAT] ) != VK_SUCCESS) return false;
 
     if (vkCreateShaderModule( device, &vertex_info, NULL, &vertex ) != VK_SUCCESS) return false;
     for (int i = 0; i < PIPE_COUNT && ok; i++)
@@ -2088,6 +2100,54 @@ static void blur_strength( UINT32 strength, int *levels, float *offset )
     else { *levels = 4; *offset = 1.0f + 2.0f * (min( strength, 100 ) - 67) / 33; }
 }
 
+/* The colours of the acrylic of Windows 11 from a tint and its opacity, as
+ * WinUI's AcrylicBrush works them out when it is given no luminosity opacity
+ * (GetTintOpacityModifier, GetLuminosityColor in AcrylicBrush.cpp,
+ * microsoft-ui-xaml): the tint's opacity is held down towards white and
+ * black unless it is saturated, and the luminosity colour is the tint with
+ * its HSV value kept between 0.125 and 0.965, its opacity the tint's mapped
+ * onto 0.15-1.03. */
+static void acrylic_colors( const float tint[4], float eff[4], float lum[4] )
+{
+    float r = tint[0], g = tint[1], b = tint[2], a = tint[3];
+    float v = max( r, max( g, b ) ), s = v > 0 ? (v - min( r, min( g, b ) )) / v : 0;
+    float modifier = 0.90f, cv;
+
+    if (v != 0.5f)
+    {
+        float suppression = 0.90f - (v > 0.5f ? 0.45f : 0.85f);
+        if (s > 0) suppression *= max( 1 - s * 2, 0.0f );
+        modifier = 0.90f - suppression * fabsf( v - 0.5f ) / 0.5f;
+    }
+    eff[0] = r; eff[1] = g; eff[2] = b; eff[3] = a * modifier;
+
+    cv = min( max( v, 0.125f ), 0.965f );
+    if (v > 0) { lum[0] = r * cv / v; lum[1] = g * cv / v; lum[2] = b * cv / v; }
+    else lum[0] = lum[1] = lum[2] = cv;
+    lum[3] = min( a * (1.03f - 0.15f) + 0.15f, 1.0f );
+}
+
+/* WinUI's noise texture, grey, opaque, once per device */
+static void ensure_noise(void)
+{
+    uint32_t *pixels;
+
+    if (noise_texture || !(noise_texture = texture_create( 256, 256, false ))) return;
+    if ((pixels = malloc( sizeof(acrylic_noise) * 4 )))
+    {
+        for (size_t i = 0; i < sizeof(acrylic_noise); i++)
+            pixels[i] = 0xff000000u | acrylic_noise[i] * 0x010101u;
+        if (upload( noise_texture, pixels ))
+        {
+            free( pixels );
+            return;
+        }
+        free( pixels );
+    }
+    texture_free( noise_texture );
+    noise_texture = NULL;
+}
+
 /* what lies behind the window on this monitor, blurred and tinted: acrylic;
  * behind its title bar alone when it asks for that */
 static void draw_backdrop( const struct window_draw *draw_, int ox, int oy )
@@ -2146,8 +2206,20 @@ static void draw_backdrop( const struct window_draw *draw_, int ox, int oy )
     }
 
     push_init( &pc, &draw_->clip, draw_->opacity * (1 - draw_->backdrop_fade) );
-    push_color( &pc, tint[0], tint[1], tint[2], tint[3] );
-    pc.mode = draw_->grain ? 0.02f : 0.0f;
+    if (draw_->grain)  /* acrylic: the recipe of Windows 11 (shaders/acrylic.frag) */
+    {
+        float eff[4], lum[4];
+
+        ensure_noise();
+        acrylic_colors( tint, eff, lum );
+        push_color( &pc, eff[0], eff[1], eff[2], eff[3] );
+        pc.half_px[0] = lum[0];
+        pc.half_px[1] = lum[1];
+        pc.key[0] = lum[2];
+        pc.key[1] = lum[3];
+        pc.mode = 1;
+    }
+    else push_color( &pc, tint[0], tint[1], tint[2], tint[3] );
     push_rect( &pc, r->left, r->top, r->right, r->bottom );
     push_uv( &pc, (r->left - ox - x0) / width, (r->top - oy - y0) / height,
              (r->right - ox - x0) / width, (r->bottom - oy - y0) / height );
@@ -2217,6 +2289,30 @@ static void draw_line( const struct window_draw *draw_, float r_, float g, float
     draw( PIPE_OUTLINE, NULL, 0, &pc );
 }
 
+/* The taskbar of Windows 11 (TaskbarBackground in its Taskbar.View): over the
+ * acrylic, a Rectangle "BackgroundStroke" 1 px high filled with
+ * SurfaceStrokeColorDefault, #66757575 in both themes, on the edge that faces
+ * the screen: the top of a taskbar at the bottom. */
+static void draw_taskbar_stroke( const struct window_draw *draw_, int ox, int oy )
+{
+    const struct frect *r = &draw_->shown;
+    const float a = 0x66 / 255.0f, v = 0x75 / 255.0f * a;  /* premultiplied */
+    struct frect line = *r;
+    struct push pc;
+
+    if (r->right - r->left >= r->bottom - r->top)  /* across the screen: at its bottom or top */
+    {
+        if (r->top - oy > pass.height / 2) line.bottom = line.top + 1;
+        else line.top = line.bottom - 1;
+    }
+    else if (r->left - ox > pass.width / 2) line.right = line.left + 1;  /* at the right: its left */
+    else line.left = line.right - 1;
+    push_init( &pc, &draw_->clip, draw_->opacity );
+    push_color( &pc, v, v, v, a );
+    push_rect( &pc, line.left, line.top, line.right, line.bottom );
+    draw( PIPE_COLOR, NULL, 0, &pc );
+}
+
 static void draw_window( const struct window_draw *draw_, int ox, int oy )
 {
     struct window_state *ws = draw_->ws;
@@ -2255,6 +2351,8 @@ static void draw_window( const struct window_draw *draw_, int ox, int oy )
     }
     /* black at a fifth: the light grey line of Windows 11 over a white frame */
     if (draw_->decorated) draw_line( draw_, 0, 0, 0, 0.2f );
+    if (shadow_style == 1 && draw_->w && draw_->w->band && draw_->backdrop && !draw_->from_snapshot)
+        draw_taskbar_stroke( draw_, ox, oy );
 
     count = scene_thumbnails( draw_, thumbs, ARRAY_SIZE(thumbs) );
     for (uint32_t i = 0; i < count; i++) draw_thumbnail( &thumbs[i] );
