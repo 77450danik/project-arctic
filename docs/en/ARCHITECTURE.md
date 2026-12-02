@@ -1,14 +1,13 @@
-# Project Arctic — Architecture & Engineering Overview
+# Project Arctic — Architecture & In-Kernel NT Executive
 
-> Summarized and translated from [`docs/PLAN.md`](../PLAN.md) and [`docs/win32k.md`](../win32k.md).
+> Summarized and translated from [`docs/ntos.md`](../ntos.md), [`docs/win32k.md`](../win32k.md), and [`docs/PLAN.md`](../PLAN.md).
 
 ## Core Design Invariants
 
-1. **One NT World:** One `wineserver` (`ntexec`), one `win32k`, one `C:` drive (NTFS), one Registry, and one `CreateProcess` path. There are no per-app prefixes, no launchers, and no "Proton mode".
-2. **Linux Is Invisible:** No `Z:` drive, no default Linux shell in release images, and no VT console. Linux CLI/tools run inside isolated **WSL containers** (`arctic-lxss`), just like on Windows.
-3. **Policy Lives on the Windows Side:** Linux executes hardware I/O (KMS displays, ALSA plays, `iwd` associates Wi-Fi), while Windows-side processes (`dwm.exe`, `csrss.exe`, `winlogon.exe`, `services.exe`) control policy.
-4. **Single Source of Truth for Windows:** `win32k` in the Linux kernel (or `wineserver` when `arctic.win32k=0` is passed on the kernel command line) owns all window geometry and state; `dwm.exe` reads it from shared memory and composites.
-5. **Standard Windows APIs Only:** Unmodified Windows binaries run as-is; fixes go into Arctic, never app-specific Linux bridges.
+1. **Zero `wineserver` — Full NT Executive in the OS Kernel:** Unlike Wine/Proton, Arctic does **not** run a user-space `wineserver` daemon. All Windows NT kernel APIs (`ntos`: Object Manager, Synchronization, I/O, Registry, Processes/Threads, Security, Memory Sections, `dxgkrnl`, Sockets, Debugging, LPC/ALPC) and windowing (`win32k`) live **inside the OS kernel** and execute directly in the calling thread via dedicated syscalls.
+2. **Native Windows PE Execution in One World:** Windows `.exe`/`.dll` binaries run natively as PE binaries on one `C:` drive (**NTFS**), one Registry, and one `CreateProcess` path — no per-app prefixes, no launchers, no translation containers.
+3. **Linux Is Invisible:** Linux (`7.2.6`) is strictly the hardware driver and kernel substrate (DRM/KMS, ALSA, `iwd`, KVM, NTFS, USB/PCI). There is no `Z:` drive, no X11, no Wayland desktop, and no default Linux shell. Linux CLI tools live inside isolated **WSL containers** (`arctic-lxss`).
+4. **Standard Windows APIs Only:** Unmodified Windows binaries run as-is; fixes go into Arctic, never app-specific Linux bridges.
 
 ---
 
@@ -16,56 +15,70 @@
 
 ```text
 UEFI (Secure Boot via shimx64.efi + ARCTIC.cer) / BIOS CSM
-└─ Limine → Linux 7.2.6 + initrd (~1.4 MB)
+└─ Limine → Linux 7.2.6 (with ntos, win32k, ntimage, ntsync) + initrd (~1.4 MB)
    └─ /init: bootanim (ACPI BGRT vendor logo + Win11 spinner), locates C: (NTFS) & host.sqfs (EROFS) → switch_root
-   └─ arctic-init (PID 1): udevd, zram/pagefile tuning, iwd, D-Bus, wineserver/ntexec → wininit.exe
-      ├─ csrss.exe     input (libinput → USER), desktop, game display modes
+   └─ arctic-init (PID 1): udevd, zram/pagefile tuning, iwd, D-Bus, nt_boot syscall → wininit.exe
+      ├─ csrss.exe     input (libinput → win32k), desktop, game display modes
       ├─ dwm.exe       DRM/KMS master, Vulkan compositor, hardware cursor, blur/thumbnails
       ├─ services.exe → svchost, windevice (mountmgr, winbus, winbth, winhid...)
       ├─ lsass.exe
       └─ winlogon.exe → userinit → explorer.exe (desktop, taskbar, startui)
 ```
 
-- Boot to desktop in QEMU takes **~17 seconds** (and ~14 seconds on tested laptop hardware).
-- Fatal kernel/critical process errors display a **Windows 10/11-style BSOD** (`host/init/stop.c`).
-- Logs are written to `C:\Windows\Logs\Arctic\` (`kernel.log`, `host.log`, `nt.log`, plus `hang-*.txt` snapshots).
+- Boot to desktop takes **~14 seconds on laptop hardware** and **~17 seconds in QEMU**.
+- Fatal errors render a **Windows 10/11-style BSOD** (`host/init/stop.c`).
+- Diagnostics are written to `C:\Windows\Logs\Arctic\` (`kernel.log`, `host.log`, `nt.log`, `hang-*.txt`).
 
 ---
 
-## In-Kernel NT Subsystems (`win32k`, `ntimage`, `ntsync`)
+## In-Kernel Windows NT Executive (`ntos`, `win32k`, `ntimage`, `ntsync`)
 
-### Why Move `USER` (`win32k`) Into the Linux Kernel?
-In standard Wine, every window operation goes over a Unix socket to a single-threaded `wineserver` process (~6.6 µs per request measured in `ntbench`, of which ~5.3 µs is context-switch/wakeup; `CreateWindow` takes ~335 requests).
+### 1. `ntos`: The NT Executive Inside the Linux Kernel (`kernel/drivers/ntos/`)
+Every `wineserver` responsibility (255 handlers across ~60k LOC) is implemented directly inside the kernel organized by `ntoskrnl` components:
 
-In Project Arctic:
-- **`kernel/drivers/win32k/`** implements 111 USER handlers (`window.c`, `queue.c`, `winstation.c`, `clipboard.c`, `atom.c`, `hook.c`, `class.c`, `user.c`, `region.c`) directly inside the Linux kernel via dedicated syscalls **`0x1000–0x1003`** (mirroring Windows' second service table `win32k.sys`, with no `/dev/...` device node).
-- **`ntdll`** routes USER requests to the kernel (`arctic.win32k=0` cleanly switches back to `wineserver`).
-- Queue waits use **`ntsync`** events set directly from kernel space (`ntsync_event_set_kernel`), so `MsgWaitForMultipleObjects` works unchanged.
-- **`ntimage` (`fs/ntimage.c`, `/dev/ntimage`)** maps PE executables/DLLs whose sections are not page-aligned in the file (such as 288 MB `chrome.dll` or Electron apps) once in the kernel page cache across all processes, preventing multi-gigabyte RAM duplication.
-
-### Measured `ntbench` Latency (2026-11-18, VM 4 vCPU, median µs)
-
-| Operation | `win32k` (Kernel) | `wineserver` (Userspace) |
+| Subsystem | Kernel Dir | What It Handles |
 |---|---|---|
-| `CreateWindowEx` + `DestroyWindow` | **609 µs** | 1311 µs |
-| `SetWindowPos` (p99) | **58 µs** (149 µs) | 85 µs (2090 µs) |
-| `PostMessage` + `PeekMessage` | **8.0 µs** | 9.2 µs |
+| `Ob` | `ob/` | Objects, per-process handle tables (`ExHandleTable`/RCU), object namespaces, directories, symlinks |
+| `Ke` | `ke/` | Dispatcher synchronization (events, mutexes, semaphores, timers, completion ports, `ntsync`) |
+| `Io` / `afd` | `io/`, `afd/` | Files, async I/O (`fsnotify`, VFS), named pipes, mailslots, serial, IRP queues to `windevice`, kernel sockets |
+| `Cm` | `cm/` | Registry tree, keys/values, atomic snapshot saves (`ntos-save`) |
+| `Ps` / `Se` | `ps/`, `se/` | Processes, threads, APCs, security tokens, ACLs (`access_process_vm`, `do_exit` cleanup) |
+| `Mm` | `mm/` | Memory sections + `ntimage` (`fs/ntimage.c`) for shared PE mappings |
+| `dxg` / `Dbgk` / `Lpc` | `dxg/`, `dbgk/`, `lpc/` | `d3dkmt`, Windows debugging registers, console/ALPC |
+
+- **Dedicated Syscall Table (`0x0F00–0x0F05`, kernel patch `0008`):**
+  - `0x0F00` (`3840`): `nt_hello` — binds a task/thread as an NT thread (verified in root namespaces so WSL containers cannot escape into NT)
+  - `0x0F01` (`3841`): `nt_call` — executes the NT executive request directly in the calling thread
+  - `0x0F02` (`3842`): `nt_send_fd` — passes file descriptors to kernel (`fget`)
+  - `0x0F03` (`3843`): `nt_receive_fd` — installs file descriptors directly (`fd_install`)
+  - `0x0F04` (`3844`): `nt_boot` — starts the in-kernel NT executive from `arctic-init`
+  - `0x0F05` (`3845`): `nt_admin` — registry flush, process tree, lock contention stats, shutdown
+- **Direct Kernel Mechanisms:** Replaces user-space `epoll` with `vfs_poll` + `hrtimer`, `sendmsg`/`recvmsg` SCM_RIGHTS with direct `fget`/`fd_install`, `ptrace` with `access_process_vm`, `inotify` with `fsnotify`, and child-process registry writes with atomic `ntos-save` kernel workqueues.
+
+### 2. `win32k`: Windows USER Inside the Kernel (`kernel/drivers/win32k/`)
+- Syscall table **`0x1000–0x1003` (`4096–4099`, kernel patch `0007`)** mirrors Windows' `win32k.sys` second service table (`win32k_hello`, `win32k_call`, etc.).
+- Handles all 111 `USER` handlers (`window.c`, `queue.c`, `winstation.c`, `clipboard.c`, `atom.c`, `hook.c`, `class.c`), sharing `desktop_shm` and `queue_shm` pages read-only with user processes and `dwm.exe`.
+- Measured `ntbench` latency (`win32k` vs old `wineserver`, VM 4 vCPU, median µs):
+  - `CreateWindowEx + DestroyWindow`: **609 µs** vs 1311 µs
+  - `SetWindowPos` (p99): **58 µs (149 µs)** vs 85 µs (2090 µs)
+  - `PostMessage + PeekMessage`: **8.0 µs** vs 9.2 µs
+
+### 3. `ntimage` & Case-Insensitive NTFS `dcache`
+- **`ntimage` (`0006`, `fs/ntimage.c`):** Maps unaligned PE executables/DLLs (e.g., 288 MB `chrome.dll` or Electron apps) once in the kernel page cache across all processes.
+- **NTFS `ci_dcache` (`0009`):** Case-insensitive dentry hashing and lookup in the Linux NTFS driver using the volume upcase table, bringing mismatched-case `GetFileAttributes` latency in VM from ~36.9 µs down to ~14.6 µs without user-space directory scans.
 
 ---
 
-## Windows API → Linux Subsystem Bridge
+## Windows API → Kernel / Driver Bridge
 
-| Windows API / Component | Arctic Implementation | Underlying Linux Mechanism |
+| Windows API / Component | Arctic Implementation | Underlying Mechanism |
 |---|---|---|
-| `ChangeDisplaySettingsEx`, `EnumDisplayDevices` | `win32u` → Arctic driver → `dwm.exe` | Atomic DRM/KMS, EDID |
-| `USER` (windows, messages, hooks, clipboard) | `win32u` → **`win32k` (kernel)** | Kernel syscalls `0x1000–0x1003` |
-| `GDI` | `win32u` → `dwm.exe` | Vulkan / KMS |
-| `D3D8–12`, `DXGI` | DXVK, vkd3d-proton (with custom patches) | Vulkan (`anv`, `radv`, NVIDIA) |
-| `SendInput`, `Raw Input` | `csrss.exe` → `USER` | `libinput`, `evdev` |
+| NT Executive (`Ob/Ke/Io/Cm/Ps/Se/Mm`) | **`ntos` in kernel** | Syscalls `0x0F00–0x0F05`, VFS, `ntsync`, `ntimage` |
+| `USER` (windows, messages, hooks, clipboard) | **`win32k` in kernel** | Syscalls `0x1000–0x1003`, `desktop_shm`, `ntsync` |
+| `ChangeDisplaySettingsEx`, `GDI` | `win32u` → `dwm.exe` (PE) | Atomic DRM/KMS, Vulkan |
+| `D3D8–12`, `DXGI` | DXVK, vkd3d-proton (custom patches) | Vulkan (`anv`, `radv`, NVIDIA) |
+| `SendInput`, `Raw Input` | `csrss.exe` → `win32k` | `libinput`, `evdev` |
 | `XInput`, `DirectInput`, `HID` | `winbus.sys`, `winhid.sys`, `winxinput.sys` | `hidraw`, `evdev` |
 | `WASAPI`, `DirectSound`, `XAudio2` | `mmdevapi` | ALSA |
-| `WLAN API` | `wlanapi` | `iwd` → `nl80211` |
-| `Bluetooth API` | `winbth.sys`, `bluetoothapis` | Kernel HCI sockets |
+| `WLAN API` / `Bluetooth API` | `wlanapi` / `winbth.sys` | `iwd` (`nl80211`) / kernel HCI sockets |
 | `WinHvPlatform` | `winhvplatform.dll` | `/dev/kvm` |
-| Power, Battery, CPU/GPU Tuning | `winlogon`, `powrprof`, `powercpl.dll` | `/sys/power`, `power_supply`, RAPL |
-| SMB Client & Server | `ntlanman`, `ntshrui`, `arctic-smbd` | CIFS / Arctic SMB2 daemon |

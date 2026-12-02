@@ -1,7 +1,7 @@
 <div align="center">
   <img src="site/assets/arctic-logo.png" alt="Project Arctic Logo" width="96" />
   <h1>Project Arctic</h1>
-  <p><strong>A Hybrid Windows-Compatible Operating System Built on an NT Core Inside the Linux Kernel</strong></p>
+  <p><strong>No <code>wineserver</code>. Native Windows PE Execution. Full Windows NT Executive (<code>ntos</code> + <code>win32k</code>) Inside the OS Kernel.</strong></p>
 
   <p>
     <a href="https://77450danik.github.io/project-arctic/"><img src="https://img.shields.io/badge/Website-77450danik.github.io-0078d4?style=flat-square" alt="Website" /></a>
@@ -13,20 +13,20 @@
   </p>
 
   <p>
-    <a href="#why-arctic-is-different">Architecture</a> ·
+    <a href="#the-breakthrough-zero-wineserver">Why It's Unique</a> ·
+    <a href="#system-architecture">Architecture</a> ·
     <a href="#screenshots">Screenshots</a> ·
     <a href="#try-arctic-live-usb--iso--qemu">Try Arctic</a> ·
-    <a href="#tested-software--games">Compatibility</a> ·
     <a href="docs/en/README.md">English Docs</a> ·
-    <a href="docs/PLAN.md">Документація (UA)</a>
+    <a href="docs/ntos.md">ntos (UA)</a>
   </p>
 </div>
 
 ---
 
-> **Pre-Alpha Notice:** Project Arctic is in active **pre-alpha** development (first alpha releases planned after March 2027). Many features and apps already run on real hardware and QEMU, while others are still under development or may be unstable.
+> **Pre-Alpha Notice:** Project Arctic is in active **pre-alpha** development (first alpha releases planned after March 2027). Many apps and games already run on real hardware and QEMU, while other areas are still under active development.
 
-**Project Arctic** is a next-generation hybrid PC operating system where **Linux provides the hardware drivers and kernel foundation**, while **everything the user and applications see is a single unified Windows NT environment** — including **in-kernel NT subsystems (`win32k`, `ntimage`, `ntsync`)**, a PE-native **`dwm.exe` compositor running directly on DRM/KMS + Vulkan**, an **NTFS `C:` drive**, and a **Windows 11-style shell** — with **no X11, no Wayland desktop, no Wine prefixes, and ~0.8–1.0 GB real RAM usage after boot**.
+**Project Arctic** is a next-generation hybrid PC operating system where **there is no `wineserver` daemon at all**. Every Windows `.exe` / `.dll` runs **natively as a PE binary**, and **every Windows NT kernel API and executive subsystem (`ntos` + `win32k` + `ntimage` + `ntsync`) executes directly inside the OS kernel** via dedicated NT system call tables (`0x0F00` and `0x1000`), paired with a PE-native **`dwm.exe` compositor on DRM/KMS + Vulkan**, an **NTFS `C:` drive**, and **no X11 or Wayland desktop**.
 
 <div align="center">
   <img src="site/assets/hero-start-dark.webp" alt="Project Arctic Desktop and Start Menu (Dark Mode)" width="880" />
@@ -34,18 +34,21 @@
 
 ---
 
-## Why Arctic Is Different
+## The Breakthrough: Zero `wineserver`
 
-Arctic is **not** a Linux distribution with a desktop environment and a Wine launcher on top.
+Traditional compatibility layers run a single-threaded user-space daemon (`wineserver`) over Unix sockets, turning every Windows kernel/windowing operation into IPC round-trips and process wakeups.
 
-| Concept | Typical Linux + Wine / Proton | Project Arctic |
+**Project Arctic eliminates `wineserver` completely:**
+
+| Concept | Linux + Wine / Proton | Project Arctic |
 |---|---|---|
-| **Display stack** | X11 or Wayland desktop compositor → Wine | **No X11/Wayland desktop.** `dwm.exe` (PE) owns DRM/KMS directly and composites via **Vulkan** |
-| **Windowing (`USER`)** | Every window call crosses a socket to single-threaded `wineserver` | **`win32k` runs inside the Linux kernel** via syscalls `0x1000–0x1003` (`kernel/drivers/win32k`) |
-| **Executable sections** | Per-process duplicate mappings for unaligned DLLs (e.g. `chrome.dll`) | **`ntimage`** in the Linux kernel maps PE image sections once across processes |
-| **Environment** | Separate Wine prefixes per app/game + `Z:` Linux drive exposed | **One unified NT world**: one `C:` drive (**NTFS**), one Registry, one `CreateProcess` path |
-| **Linux visibility** | Full Linux userland visible; Linux shell by default | **Linux is invisible** (`arctic-init`, `udevd`, `iwd`). Linux tools live in isolated **WSL containers** |
-| **Hardware & Gaming** | Manual driver/tweaking setup | Out-of-the-box Intel/AMD/NVIDIA, Wi-Fi, audio, DXVK, vkd3d-proton, FPS overlay, GPU/CPU tuning |
+| **NT Kernel / Executive** | User-space `wineserver` process over sockets | **No `wineserver`.** Full NT executive (`ntos`: `Ob`, `Ke`, `Io`, `Cm`, `Ps`, `Se`, `Mm`, `Dbgk`, `Lpc`, `dxg`, `afd`) + `win32k` run **inside the OS kernel** (`kernel/drivers/ntos`, `kernel/drivers/win32k`) |
+| **Syscall Execution** | Socket IPC + wakeup to another process | Native kernel syscalls **`0x0F00–0x0F05` (`ntos`)** and **`0x1000–0x1003` (`win32k`)** executed directly in the calling thread |
+| **Windows Apps** | Translated through external server + prefixes | **All Windows PE apps run natively** in one NT world: one `C:` (**NTFS**), one Registry, one `CreateProcess` path |
+| **Display & Compositor** | X11 or Wayland desktop compositor → Wine | **No X11/Wayland desktop.** PE-native `dwm.exe` owns DRM/KMS directly and composites via **Vulkan** |
+| **Executable Sections** | Per-process duplicate mappings for unaligned DLLs | **`ntimage`** in kernel maps PE sections once across processes |
+| **Case-Insensitive NTFS** | User-space directory scans on case mismatch | **In-kernel NTFS upcase `dcache`** (`0009`), just like Windows |
+| **Linux Visibility** | Full Linux desktop/shell visible | **Linux is invisible** (drivers/hardware layer only). Linux CLI tools live inside isolated **WSL containers** |
 
 ---
 
@@ -53,36 +56,35 @@ Arctic is **not** a Linux distribution with a desktop environment and a Wine lau
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ APPLICATIONS      Chrome · Electron IDEs (VS Code) · Discord · Spotify  │
+│ NATIVE PE APPS    Chrome · Electron IDEs (VS Code) · Discord · Spotify  │
 │                   Games (DXVK / vkd3d-proton) · PowerShell 7 · Git      │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ SHELL             startui (Win11 taskbar, Start, search, widgets) +     │
-│                   ReactOS components (explorer, shell32, Control Panel) │
+│ WINDOWS SHELL     startui (Win11 taskbar, Start, search, widgets) +     │
+│                   ReactOS shell components (explorer, Control Panel)    │
 │                   taskmgr · WordPad (DOCX) · Paint · Photos · Snipping  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ SYSTEM PROCESSES  wininit · csrss (libinput → USER) · dwm (KMS/Vulkan)  │
-│ (PE binaries)     services · svchost · lsass · winlogon · windevice     │
+│ SYSTEM PROCESSES  wininit · csrss (libinput → win32k) · dwm (KMS/Vulkan)│
+│ (Native PE)       services · svchost · lsass · winlogon · windevice     │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ NT RUNTIME        Wine 11.18 + 144 Arctic patches + 60 custom modules   │
-│                   ntdll · kernel32 · user32 · win32u · DXVK · vkd3d     │
+│ USER-MODE NT API  ntdll · kernel32 · user32 · win32u · gdi32 · DXVK ·   │
+│                   vkd3d-proton · direct syscalls into ntos & win32k     │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ BRIDGE MODULES    winewayland.drv (Arctic) · dwmcore · winebth.sys ·    │
-│ (Original code)   winhvplatform (KVM) · wlanapi (iwd) · nvcuda          │
+│ IN-KERNEL NT      ntos (0x0F00..0x0F05): Ob · Ke · Io · Cm · Ps · Se ·  │
+│ (NO WINESERVER)   Mm · Dbgk · Lpc · dxg · afd                           │
+│                   win32k (0x1000..0x1003): USER windows, queues, hooks  │
+│                   ntimage (PE section cache) · ntsync · NTFS ci_dcache  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ INVISIBLE HOST    arctic-init (PID 1) · wineserver/ntexec · udevd ·     │
-│                   iwd · arctic-lxss (WSL) · arctic-smbd · Mesa · NVIDIA │
-├─────────────────────────────────────────────────────────────────────────┤
-│ LINUX KERNEL      Mainline 7.2.6 + 7 Arctic patches + custom drivers:   │
-│                   win32k (USER) · ntimage · ntsync · NTFS · DRM/KMS     │
+│ LINUX KERNEL      Mainline 7.2.6 hardware/driver layer: DRM/KMS · ALSA ·│
+│ & INVISIBLE HOST  nl80211 · KVM · USB/PCI · arctic-init · iwd · WSL     │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Key Technical Highlights (Implemented Today)
-- **In-Kernel `win32k` (`kernel/drivers/win32k`):** 111 USER handlers (`window.c`, `queue.c`, `winstation.c`, `clipboard.c`, `atom.c`, `hook.c`, `class.c`) moved into the Linux kernel via syscalls `0x1000–0x1003`, sharing `desktop_shm` and `queue_shm` read-only with user processes and `dwm.exe`. Toggleable back via `arctic.win32k=0` on the kernel command line.
-- **Direct KMS + Vulkan `dwm.exe`:** Atomic KMS modesetting, Independent Flip for fullscreen games, VRR, hardware cursor, acrylic window blur/shadows, taskbar thumbnails, and GPU-scaled non-native resolutions (e.g., 4:3 games).
-- **Windows-Grade Memory Behavior:** `ntimage` shared PE image mapping in kernel, `zram` compression, `C:\pagefile.sys` on internal disk installs, KSM page deduplication (`SCHED_IDLE` so games never lose CPU), and **VidMm VRAM eviction** in `win32u` for discrete GPUs.
-- **Boot & Updates Like Windows:** `shim` (Secure Boot with `ARCTIC.cer`) → `Limine` → `bootanim` (preserving firmware ACPI BGRT vendor logo + Windows 11 spinner) → `arctic-init`, plus staged atomic updates with rollback (`Arctic, undo the last update`).
-- **WSL & Host Isolation:** `wsl` / `bash.exe` run inside isolated user/mount/PID namespaces (`arctic-lxss`). Host root access on a live machine requires `hamam.exe` (UAC + password).
+### Core Kernel & System Innovations
+- **Full `ntos` Executive in the Kernel (`kernel/drivers/ntos`):** Mirrors `ntoskrnl` subsystems (`ob/`, `ke/`, `io/`, `cm/`, `ps/`, `se/`, `mm/`, `dbgk/`, `lpc/`, `dxg/`, `ex/`, `afd/`). Processes call directly into syscalls `0x0F00–0x0F05` (`nt_hello`, `nt_call`, `nt_send_fd`, `nt_receive_fd`, `nt_boot`, `nt_admin`) in their own kernel thread context (`struct ntos_ctx`), with atomic refcounts, lock stats, and snapshot-based atomic registry saves (`ntos-save`). *(Fallback switch `arctic.ntos=0` exists solely for A/B debugging.)*
+- **In-Kernel `win32k` (`kernel/drivers/win32k`):** Implements all 111 `USER` handlers (`window.c`, `queue.c`, `winstation.c`, `clipboard.c`, `atom.c`, `hook.c`, `class.c`) on syscall table `0x1000–0x1003`, sharing `desktop_shm` and `queue_shm` read-only with user apps and `dwm.exe`, with kernel-triggered `ntsync` queue wakeups.
+- **Direct KMS + Vulkan `dwm.exe`:** Atomic KMS modesetting, Independent Flip for fullscreen games, VRR, hardware cursor, acrylic window blur/shadows, taskbar thumbnails, and GPU-scaled non-native resolutions.
+- **Windows-Grade Memory & Storage:** `ntimage` shared PE image mapping in kernel, `zram` + `C:\pagefile.sys`, KSM deduplication (`SCHED_IDLE` so games never lose CPU), `win32u` VRAM eviction (`VidMm`) for discrete GPUs, and in-kernel case-insensitive NTFS `dcache` (`0009`).
+- **Windows Boot & Rollback:** `shim` (Secure Boot with `ARCTIC.cer`) → `Limine` → `bootanim` (seamless ACPI BGRT vendor logo + Win11 spinner) → `arctic-init`, plus atomic updates with `Arctic, undo the last update`.
 
 ---
 
@@ -105,7 +107,7 @@ Arctic is **not** a Linux distribution with a desktop environment and a Wine lau
 ## Tested Software & Games
 
 Verified on real hardware (i7-7700HQ, Intel HD 630 + GTX 1050, 16 GB RAM) and/or QEMU:
-- **Games & Graphics:** Steam, Counter-Strike 2 (DXVK), WebGPU in Chrome (vkd3d-proton), DXVK / vkd3d-proton, built-in `gameosd` FPS/telemetry overlay & power tuning panel.
+- **Games & Graphics:** Steam, Counter-Strike 2 (DXVK), WebGPU in Chrome (vkd3d-proton), built-in `gameosd` FPS/telemetry overlay & CPU/GPU tuning panel.
 - **Apps & Dev Tools:** Google Chrome (default), VS Code, Discord, Spotify, Logitech G HUB, PowerShell 7, Git, Rufus (raw USB flashing works from inside Arctic VM), built-in WordPad (`DOCX`/`RTF`/`ODT`/`TXT`), Paint, Photos, Snipping Tool.
 
 ---
@@ -136,20 +138,20 @@ python tools/vm-test.py out/arctic.iso --uefi --keep
 
 | Directory | Contents |
 |---|---|
-| [`kernel/`](kernel) | Linux kernel `7.2.6` config, 7 patches (`kernel/patches/`), and custom drivers (`win32k`, etc.) |
-| [`runtime/`](runtime) | Wine `11.18` patches (144), custom Arctic Win32/NT modules (60), ReactOS patches (123), default Windows 11 registry |
+| [`kernel/`](kernel) | Linux `7.2.6` config, 10 kernel patches (`kernel/patches/`), and in-kernel NT drivers: **`ntos/`** (`ob`, `ke`, `io`, `cm`, `ps`, `se`, `mm`, `dbgk`, `lpc`, `dxg`, `afd`) and **`win32k/`** |
+| [`runtime/`](runtime) | User-mode NT DLLs/subsystems (based on Wine 11.18 + 144 patches + 60 custom Arctic modules), ReactOS shell patches (123), default Windows 11 registry |
 | [`host/`](host) | `/init`, `arctic-init` (PID 1), `bootanim`, `arctic-lxss` (WSL), `arctic-volume`, `arctic-smbd`, BSOD screen |
 | [`image/`](image) | Bootloader configs (`Limine`), EFI signing, image layout |
-| [`ci/`](ci) | Automated Arch Linux container build scripts for kernel, Wine, ReactOS, DXVK, vkd3d-proton, and ISO/USB images |
+| [`ci/`](ci) | Automated Arch Linux container build scripts for kernel, runtime, ReactOS, DXVK, vkd3d-proton, and ISO/USB images |
 | [`tests/`](tests) | Automated QEMU VM test scenarios (`tests/vm/`) and `ntbench` microbenchmarks (`tests/tools/`) |
-| [`docs/`](docs) | Detailed architecture & engineering logs ([English Docs](docs/en/README.md) · [Ukrainian Docs](docs/PLAN.md)) |
+| [`docs/`](docs) | Architecture & engineering logs ([English Docs](docs/en/README.md) · [`ntos.md` (UA)](docs/ntos.md) · [`PLAN.md` (UA)](docs/PLAN.md)) |
 | [`site/`](site) | GitHub Pages static website |
 
 ---
 
 ## Licensing & Open Source Policy
 
-**All original Project Arctic code, kernel patches/drivers, Wine/ReactOS patches, host daemons, and build infrastructure are 100% open source** under [**LGPL-2.1+**](LICENSE) (and **GPL-2.0** for Linux kernel modules/patches).
+**All original Project Arctic code, in-kernel `ntos`/`win32k` drivers, kernel/runtime/ReactOS patches, host daemons, and build infrastructure are 100% open source** under [**LGPL-2.1+**](LICENSE) (and **GPL-2.0** for Linux kernel modules/patches).
 
 Like mainstream Linux distributions (Ubuntu, Fedora/Nobara, Pop!_OS, SteamOS), **prebuilt `arctic.iso` / `arctic-usb.img` images** bundle certain third-party proprietary or vendor-licensed binaries (such as NVIDIA GPU drivers/firmware, hardware microcode, Google Chrome, and Windows-redistributable components) solely so hardware and apps work out of the box — **they are closed-source only because Project Arctic is not their author**, not because Arctic itself is closed. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full component breakdown.
 
@@ -157,7 +159,7 @@ Like mainstream Linux distributions (Ubuntu, Fedora/Nobara, Pop!_OS, SteamOS), *
 
 ## Contributing & Community
 
-Contributions, hardware boot reports, app/game compatibility reports, and kernel/Wine PRs are very welcome!
+Contributions, hardware boot reports, app/game compatibility reports, and kernel/NT PRs are very welcome!
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.
 - Open a [Compatibility / Hardware Report](https://github.com/77450danik/project-arctic/issues/new/choose) or join [GitHub Discussions](https://github.com/77450danik/project-arctic/discussions).
 
