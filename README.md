@@ -1,7 +1,7 @@
 <div align="center">
   <img src="site/assets/arctic-logo.png" alt="Project Arctic Logo" width="96" />
   <h1>Project Arctic</h1>
-  <p><strong>No <code>wineserver</code>. Native Windows PE Execution. Full Windows NT Executive (<code>ntos</code> + <code>win32k</code>) Inside the OS Kernel.</strong></p>
+  <p><strong>A universal hybrid PC operating system that looks, feels, and runs like Windows 11 — ready out of the box.</strong></p>
 
   <p>
     <a href="https://77450danik.github.io/project-arctic/"><img src="https://img.shields.io/badge/Website-77450danik.github.io-0078d4?style=flat-square" alt="Website" /></a>
@@ -26,7 +26,9 @@
 
 > **Pre-Alpha Notice:** Project Arctic is in active **pre-alpha** development (first alpha releases planned after March 2027). Many apps and games already run on real hardware and QEMU, while other areas are still under active development.
 
-**Project Arctic** is a next-generation hybrid PC operating system where **there is no `wineserver` daemon at all**. Every Windows `.exe` / `.dll` runs **natively as a PE binary**, and **every Windows NT kernel API and executive subsystem (`ntos` + `win32k` + `ntimage` + `ntsync`) executes directly inside the OS kernel** via dedicated NT system call tables (`0x0F00` and `0x1000`), paired with a PE-native **`dwm.exe` compositor on DRM/KMS + Vulkan**, an **NTFS `C:` drive**, and **no X11 or Wayland desktop**.
+**Project Arctic** is an open-source hybrid operating system for modern PCs. It uses the Linux kernel (`7.2.6`) under the hood for hardware support while presenting a clean Windows 11-style environment ready to use out of the box — with drivers, Chrome, PowerShell 7, Git, WSL, and gaming support built in.
+
+One of Arctic's key architectural differences from Linux+Wine setups is that **there is no `wineserver` daemon**: Windows applications run natively as PE binaries, and Windows NT kernel APIs (`ntos` + `win32k` + `ntimage` + `ntsync`) run directly inside the OS kernel (`0x0F00` and `0x1000` syscall tables), paired with a PE-native `dwm.exe` Vulkan compositor directly on DRM/KMS and an NTFS `C:` drive.
 
 <div align="center">
   <img src="site/assets/hero-start-dark.webp" alt="Project Arctic Desktop and Start Menu (Dark Mode)" width="880" />
@@ -34,11 +36,9 @@
 
 ---
 
-## The Breakthrough: Zero `wineserver`
+## What Makes Arctic Different
 
-Traditional compatibility layers run a single-threaded user-space daemon (`wineserver`) over Unix sockets, turning every Windows kernel/windowing operation into IPC round-trips and process wakeups.
-
-**Project Arctic eliminates `wineserver` completely:**
+Arctic is not a standard Linux desktop distro with a Wine launcher on top:
 
 | Concept | Linux + Wine / Proton | Project Arctic |
 |---|---|---|
