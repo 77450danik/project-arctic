@@ -3,11 +3,15 @@ name: build
 on:
   push:
     branches: [main]
-    # the site has its own workflow (pages.yml)
+    # the site, docs, and community files do not affect binary builds
     paths-ignore:
       - "site/**"
       - ".github/workflows/pages.yml"
-      - "README.md"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+      - "docs/**"
+      - "*.md"
+      - "LICENSE"
       - "tools/usb-creator/**"   # a Windows program built on its own (build.cmd)
       - "tools/site-bg/**"
   workflow_dispatch:
