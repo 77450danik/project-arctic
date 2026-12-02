@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://77450danik.github.io/project-arctic/sitemap.xml

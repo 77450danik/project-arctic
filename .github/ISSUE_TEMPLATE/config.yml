@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions (Questions & Hardware Showcase)
+    url: https://github.com/77450danik/project-arctic/discussions
+    about: Ask questions, discuss architecture, or share your hardware test results.

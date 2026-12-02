@@ -1,28 +1,48 @@
 <!DOCTYPE html>
-<html lang="uk">
+<html lang="en" data-static-lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="google-site-verification" content="XQLcw6NDsa4Nk3ea7O2YFdpyuEm3hZ1eEAYeIb7Dwmc" />
   <meta name="color-scheme" content="dark light" />
-  <title>Project Arctic — Next-Gen Universal Hybrid Operating System for PC</title>
-  <meta name="description" content="Project Arctic — гібридна ОС для ПК з інтерфейсом у стилі Windows 11. Готова до роботи одразу: драйвери, Chrome і все потрібне вже встановлені. Windows-програми й ігри, Live CD." />
+  <title>Project Arctic — Hybrid Windows-Compatible Operating System on Linux Kernel</title>
+  <meta name="description" content="Project Arctic is an open-source hybrid operating system for PC: Linux kernel 7.2.6 with in-kernel win32k and ntimage, a PE-native Vulkan dwm.exe compositor, NTFS C: drive, and Windows 11-style shell. ~0.8 GB RAM idle, runs Windows apps and games out of the box." />
   <link rel="canonical" href="https://77450danik.github.io/project-arctic/" />
+  <link rel="alternate" hreflang="en" href="https://77450danik.github.io/project-arctic/" />
+  <link rel="alternate" hreflang="uk" href="https://77450danik.github.io/project-arctic/uk/" />
+  <link rel="alternate" hreflang="x-default" href="https://77450danik.github.io/project-arctic/" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://77450danik.github.io/project-arctic/" />
   <meta property="og:site_name" content="Project Arctic" />
-  <meta property="og:locale" content="uk_UA" />
-  <meta property="og:locale:alternate" content="en_US" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:locale:alternate" content="uk_UA" />
   <meta property="og:title" content="Project Arctic — Next-Gen Universal Hybrid Operating System for PC" />
-  <meta property="og:description" content="Стабільність, комфорт і універсальність в одному. Готова до роботи одразу: не треба встановлювати драйвери й програми." />
+  <meta property="og:description" content="Windows apps and games on an NT core inside the Linux kernel. In-kernel win32k, Vulkan dwm.exe compositor, drivers & Chrome built in, ~0.8 GB RAM idle." />
   <meta property="og:image" content="https://77450danik.github.io/project-arctic/assets/og.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Project Arctic — Hybrid Windows-Compatible OS on Linux Kernel" />
+  <meta name="twitter:description" content="In-kernel win32k & ntimage, PE-native Vulkan dwm.exe, NTFS C:, and Wine 11.18 + ReactOS runtime. Ready out of the box from Live USB or ISO." />
   <meta name="twitter:image" content="https://77450danik.github.io/project-arctic/assets/og.jpg" />
   <meta name="theme-color" content="#0b0f17" />
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
   <link rel="stylesheet" href="styles.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Project Arctic",
+    "operatingSystem": "x86-64 PC (UEFI, BIOS)",
+    "applicationCategory": "OperatingSystem",
+    "softwareVersion": "pre-alpha (dev)",
+    "license": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
+    "url": "https://77450danik.github.io/project-arctic/",
+    "downloadUrl": "https://huggingface.co/blastforce/arctic/resolve/main/arctic.iso?download=true",
+    "codeRepository": "https://github.com/77450danik/project-arctic",
+    "description": "A hybrid PC operating system combining Linux kernel 7.2.6 (with in-kernel win32k and ntimage) with a unified Windows NT runtime, Vulkan dwm.exe compositor, NTFS C: drive, and Windows 11-style shell."
+  }
+  </script>
 </head>
 <body>
 
@@ -32,14 +52,14 @@
         <img src="assets/favicon.svg" alt="" width="26" height="26" />
       </a>
 
-      <nav class="nav" aria-label="Навігація">
-        <a href="#features" data-i18n="nav.features">Особливості</a>
-        <a href="#screens" data-i18n="nav.screens">Знімки</a>
-        <a href="#download" data-i18n="nav.download">Завантажити</a>
+      <nav class="nav" aria-label="Navigation">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#screens" data-i18n="nav.screens">Screenshots</a>
+        <a href="#download" data-i18n="nav.download">Download</a>
       </nav>
 
       <div class="topbar-actions">
-        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Тема" title="Тема">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Theme" title="Theme">
           <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/>
             <path d="M12 2V4.5M12 19.5V22M4.93 4.93L6.7 6.7M17.3 17.3L19.07 19.07M2 12H4.5M19.5 12H22M4.93 19.07L6.7 17.3M17.3 6.7L19.07 4.93" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -48,9 +68,9 @@
             <path d="M20.35 14.95A8.5 8.5 0 0 1 9.05 3.65a8.5 8.5 0 1 0 11.3 11.3Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <div class="segmented segmented-sm" role="group" aria-label="Мова">
-          <button type="button" class="seg-btn is-active" data-lang="uk">UA</button>
-          <button type="button" class="seg-btn" data-lang="en">EN</button>
+        <div class="segmented segmented-sm" role="group" aria-label="Language">
+          <button type="button" class="seg-btn" data-lang="uk">UA</button>
+          <button type="button" class="seg-btn is-active" data-lang="en">EN</button>
         </div>
       </div>
     </div>
@@ -74,15 +94,15 @@
 
         <div class="win-body hero-body">
           <div class="hero-copy">
-            <h1 class="hero-title" data-i18n-html="hero.title">Стабільність, комфорт і&nbsp;універсальність в&nbsp;одному — це&nbsp;Arctic.</h1>
-            <p class="hero-tagline" data-i18n="hero.tagline">Універсальна гібридна операційна система нового покоління для ПК</p>
-            <p class="hero-lead" data-i18n="hero.lead">Готова до роботи одразу: не треба встановлювати драйвери й програми.</p>
+            <h1 class="hero-title" data-i18n-html="hero.title">Stability, comfort and versatility in&nbsp;one — this is&nbsp;Arctic.</h1>
+            <p class="hero-tagline" data-i18n="hero.tagline">Next-Gen Universal Hybrid Operating System for PC</p>
+            <p class="hero-lead" data-i18n="hero.lead">Ready to work right away: no drivers or apps to install.</p>
             <div class="actions">
               <a href="https://github.com/77450danik/project-arctic/releases/tag/dev" class="btn btn-accent js-iso-link">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 3V15M12 15L7 10M12 15L17 10M4 19H20" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                <span data-i18n="hero.download">Завантажити ISO</span>
+                <span data-i18n="hero.download">Download ISO</span>
               </a>
               <a href="https://github.com/77450danik/project-arctic" target="_blank" rel="noopener" class="btn btn-plain">GitHub</a>
             </div>
@@ -92,13 +112,13 @@
           <div class="hero-screen">
             <div class="screen">
               <img id="hero-img" src="assets/hero-start-dark.webp"
-                   alt="Робочий стіл Project Arctic і меню «Пуск»"
+                   alt="Project Arctic Desktop and Start Menu"
                    class="zoomable" width="1920" height="1080" />
             </div>
-            <div class="segmented" role="group" aria-label="Знімок">
-              <button type="button" class="seg-btn is-active" data-hero-src="assets/hero-start-dark.webp" data-i18n="hero.dark">Темна</button>
-              <button type="button" class="seg-btn" data-hero-src="assets/start-light.webp" data-i18n="hero.light">Світла</button>
-              <button type="button" class="seg-btn" data-hero-src="assets/desktop-light.webp" data-i18n="hero.desktop">Робочий стіл</button>
+            <div class="segmented" role="group" aria-label="Screenshot">
+              <button type="button" class="seg-btn is-active" data-hero-src="assets/hero-start-dark.webp" data-i18n="hero.dark">Dark</button>
+              <button type="button" class="seg-btn" data-hero-src="assets/start-light.webp" data-i18n="hero.light">Light</button>
+              <button type="button" class="seg-btn" data-hero-src="assets/desktop-light.webp" data-i18n="hero.desktop">Desktop</button>
             </div>
           </div>
         </div>
@@ -107,50 +127,50 @@
 
     <!-- Features -->
     <section id="features" class="section container">
-      <h2 class="section-title" data-i18n="features.title">Особливості</h2>
+      <h2 class="section-title" data-i18n="features.title">Features</h2>
 
       <div class="tiles">
         <article class="win tile">
           <img src="assets/icons/fast.svg" alt="" width="40" height="40" />
-          <h3 data-i18n="f.fast">Швидка</h3>
-          <p data-i18n="f.fastDesc">Виклики NT і вікна обробляє ядро, композитор працює на Vulkan.</p>
+          <h3 data-i18n="f.fast">Fast</h3>
+          <p data-i18n="f.fastDesc">NT calls and windowing run in the kernel; the compositor runs on Vulkan.</p>
         </article>
         <article class="win tile">
           <img src="assets/icons/efficient.png" alt="" width="40" height="40" />
-          <h3 class="stat"><span class="num" data-i18n="f.ramNum">0,8 ГБ</span></h3>
-          <p data-i18n="f.ramDesc">ОЗП зайнято після старту (ВМ, 6 ГБ).</p>
+          <h3 class="stat"><span class="num" data-i18n="f.ramNum">0.8 GB</span></h3>
+          <p data-i18n="f.ramDesc">RAM in use after boot (VM, 6 GB).</p>
         </article>
         <article class="win tile">
           <img src="assets/icons/work.svg" alt="" width="40" height="40" />
-          <h3 data-i18n="f.work">Для роботи</h3>
-          <p data-i18n="f.workDesc">Провідник із вкладками, Chrome, PowerShell 7, Git, WSL, KVM.</p>
+          <h3 data-i18n="f.work">For work</h3>
+          <p data-i18n="f.workDesc">Tabbed File Explorer, Chrome, PowerShell 7, Git, WSL, KVM.</p>
         </article>
         <article class="win tile">
           <img src="assets/icons/gaming.png" alt="" width="40" height="40" />
-          <h3 data-i18n="f.games">Для ігор</h3>
-          <p data-i18n="f.gamesDesc">DXVK і vkd3d-proton, оверлей FPS, андервольт ЦП і розгін ГП.</p>
+          <h3 data-i18n="f.games">For games</h3>
+          <p data-i18n="f.gamesDesc">DXVK and vkd3d-proton, FPS overlay, CPU undervolt and GPU overclock.</p>
         </article>
         <article class="win tile">
           <img src="assets/icons/drivers.png" alt="" width="40" height="40" />
-          <h3 data-i18n="f.drivers">Драйвери</h3>
-          <p data-i18n="f.driversDesc">Intel, AMD і NVIDIA, Wi-Fi, звук і мережа працюють одразу з Live USB.</p>
+          <h3 data-i18n="f.drivers">Drivers</h3>
+          <p data-i18n="f.driversDesc">Intel, AMD and NVIDIA, Wi-Fi, audio and network work straight from Live USB.</p>
         </article>
         <article class="win tile">
           <img src="assets/icons/security.png" alt="" width="40" height="40" />
-          <h3 data-i18n="f.core">Ядро</h3>
-          <p data-i18n="f.coreDesc">NT-модулі в ядрі Linux, WinHvPlatform на KVM, Secure Boot, диск C: на NTFS.</p>
+          <h3 data-i18n="f.core">Kernel</h3>
+          <p data-i18n="f.coreDesc">NT modules in the Linux kernel, WinHvPlatform on KVM, Secure Boot, NTFS C: drive.</p>
         </article>
         <article class="win tile tile-wide">
           <img src="assets/apps/chrome.svg" alt="" width="40" height="40" />
           <div>
-            <h3 data-i18n="f.chrome">Chrome замість Edge</h3>
-            <p data-i18n="f.chromeDesc">Замість непотрібного Edge — Google Chrome, оптимізований для Arctic з коробки. Браузер, яким користується більшість і який зручний для всіх.</p>
+            <h3 data-i18n="f.chrome">Chrome instead of Edge</h3>
+            <p data-i18n="f.chromeDesc">Instead of the unneeded Edge — Google Chrome, optimized for Arctic out of the box. The browser most people use, comfortable for everyone.</p>
           </div>
         </article>
       </div>
 
       <div class="apps">
-        <span class="apps-label" data-i18n="apps.label">Перевірено:</span>
+        <span class="apps-label" data-i18n="apps.label">Tested:</span>
         <span class="app"><img src="assets/apps/steam.svg" alt="" width="18" height="18" />Steam</span>
         <span class="app"><img src="assets/apps/cs2.svg" alt="" width="18" height="18" />Counter-Strike 2</span>
         <span class="app"><img src="assets/apps/discord.svg" alt="" width="18" height="18" />Discord</span>
@@ -163,18 +183,18 @@
 
     <!-- Screenshots: a window with Explorer-style tabs -->
     <section id="screens" class="section container">
-      <h2 class="section-title" data-i18n="screens.title">Знімки</h2>
+      <h2 class="section-title" data-i18n="screens.title">Screenshots</h2>
 
       <div class="win shots-win">
         <div class="win-bar win-bar-tabs">
-          <div class="tabs" role="tablist" aria-label="Знімки">
-            <button type="button" class="tab is-active" role="tab" aria-selected="true" data-img="assets/explorer-tabs.webp" data-cap="s.explorerCap" data-i18n="s.explorer">Провідник</button>
+          <div class="tabs" role="tablist" aria-label="Screenshots">
+            <button type="button" class="tab is-active" role="tab" aria-selected="true" data-img="assets/explorer-tabs.webp" data-cap="s.explorerCap" data-i18n="s.explorer">File Explorer</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/multitask-dark.webp" data-cap="s.snapCap" data-i18n="s.snap">Snap</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/chrome-browser.webp" data-cap="s.chromeCap">Chrome</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/arctic-wordpad.webp" data-cap="s.wordpadCap">WordPad</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/personalize-light.webp" data-cap="s.themesCap" data-i18n="s.themes">Персоналізація</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/personalize-light.webp" data-cap="s.themesCap" data-i18n="s.themes">Personalization</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/pwsh-winver.webp" data-cap="s.pwshCap">PowerShell</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/taskmgr-perf.webp" data-cap="s.taskmgrCap" data-i18n="s.taskmgr">Диспетчер задач</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-img="assets/taskmgr-perf.webp" data-cap="s.taskmgrCap" data-i18n="s.taskmgr">Task Manager</button>
           </div>
           <span class="win-controls" aria-hidden="true">
             <svg viewBox="0 0 10 10"><path d="M0 5.5H10"/></svg>
@@ -184,13 +204,13 @@
         </div>
         <div class="win-body shots-body">
           <div class="screen">
-            <img id="shot-img" src="assets/explorer-tabs.webp" alt="Знімок Project Arctic"
+            <img id="shot-img" src="assets/explorer-tabs.webp" alt="Project Arctic Screenshot"
                  class="zoomable" loading="lazy" width="1920" height="1080" />
           </div>
-          <p class="shot-cap" id="shot-cap" data-i18n="s.explorerCap">Вкладки, швидкий доступ, диск C: на NTFS.</p>
+          <p class="shot-cap" id="shot-cap" data-i18n="s.explorerCap">Tabs, Quick access, an NTFS C: drive.</p>
         </div>
       </div>
-      <p class="footnote" data-i18n="screens.note">Знімки з QEMU, 1920×1080.</p>
+      <p class="footnote" data-i18n="screens.note">Captured in QEMU, 1920×1080.</p>
     </section>
 
     <!-- Download -->
@@ -199,7 +219,7 @@
         <div class="win-bar">
           <span class="win-caption">
             <img src="assets/favicon.svg" alt="" width="16" height="16" />
-            <span data-i18n="dl.caption">Завантаження</span>
+            <span data-i18n="dl.caption">Download</span>
           </span>
           <span class="win-controls" aria-hidden="true">
             <svg viewBox="0 0 10 10"><path d="M0 5.5H10"/></svg>
@@ -208,7 +228,7 @@
           </span>
         </div>
         <div class="win-body download-body">
-          <h2 class="download-title" data-i18n="dl.title">Завантажити Arctic</h2>
+          <h2 class="download-title" data-i18n="dl.title">Download Arctic</h2>
           <p class="release-line js-release-line"></p>
           <div class="actions">
             <a href="https://github.com/77450danik/project-arctic/releases/tag/dev" class="btn btn-accent js-iso-link">
@@ -221,13 +241,13 @@
               <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M7.5 2H12.5C12.7761 2 13 2.22386 13 2.5V6C14.1046 6 15 6.89543 15 8V16C15 17.1046 14.1046 18 13 18H7C5.89543 18 5 17.1046 5 16V8C5 6.89543 5.89543 6 7 6V2.5C7 2.22386 7.22386 2 7.5 2ZM12 6V3H8V6H12ZM7 7C6.44772 7 6 7.44772 6 8V16C6 16.5523 6.44772 17 7 17H13C13.5523 17 14 16.5523 14 16V8C14 7.44772 13.5523 7 13 7H7Z"/></svg>
               <span>Arctic USB Creator</span>
             </a>
-            <a href="https://github.com/77450danik/project-arctic/releases" target="_blank" rel="noopener" class="btn btn-plain" data-i18n="dl.all">Усі релізи</a>
+            <a href="https://github.com/77450danik/project-arctic/releases" target="_blank" rel="noopener" class="btn btn-plain" data-i18n="dl.all">All releases</a>
           </div>
           <dl class="specs">
-            <div><dt data-i18n="dl.status">Стан</dt><dd>pre-alpha</dd></div>
-            <div><dt data-i18n="dl.boot">Завантаження</dt><dd data-i18n="dl.bootVal">UEFI (Secure Boot з ARCTIC.cer), BIOS</dd></div>
-            <div><dt data-i18n="dl.usbKey">Флешка</dt><dd data-i18n="dl.usbVal">Arctic USB Creator або Rufus</dd></div>
-            <div><dt data-i18n="dl.ram">ОЗП</dt><dd data-i18n="dl.ramVal">від 4 ГБ</dd></div>
+            <div><dt data-i18n="dl.status">Status</dt><dd>pre-alpha</dd></div>
+            <div><dt data-i18n="dl.boot">Boot</dt><dd data-i18n="dl.bootVal">UEFI (Secure Boot with ARCTIC.cer), BIOS</dd></div>
+            <div><dt data-i18n="dl.usbKey">USB stick</dt><dd data-i18n="dl.usbVal">Arctic USB Creator or Rufus</dd></div>
+            <div><dt data-i18n="dl.ram">RAM</dt><dd data-i18n="dl.ramVal">4 GB or more</dd></div>
             <div class="js-sha-row" hidden><dt>SHA-256</dt><dd class="mono js-sha"></dd></div>
           </dl>
         </div>
@@ -241,7 +261,7 @@
         <a href="#top" class="logo" aria-label="Project Arctic">
           <img src="assets/favicon.svg" alt="" width="34" height="34" />
         </a>
-        <p data-i18n="footer.about">Гібридна операційна система для ПК: Windows-програми й ігри на ядрі NT усередині Linux.</p>
+        <p data-i18n="footer.about">A hybrid operating system for PC: Windows apps and games on an NT core inside Linux.</p>
         <div class="footer-social">
           <a href="https://github.com/77450danik/project-arctic" target="_blank" rel="noopener" aria-label="GitHub" class="social-btn">
             <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
@@ -250,34 +270,35 @@
       </div>
 
       <nav class="footer-col" aria-labelledby="fc-system">
-        <h4 id="fc-system" data-i18n="footer.system">Система</h4>
-        <a href="#features" data-i18n="nav.features">Особливості</a>
-        <a href="#screens" data-i18n="nav.screens">Знімки</a>
-        <a href="#download" data-i18n="nav.download">Завантажити</a>
+        <h4 id="fc-system" data-i18n="footer.system">System</h4>
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#screens" data-i18n="nav.screens">Screenshots</a>
+        <a href="#download" data-i18n="nav.download">Download</a>
       </nav>
 
       <nav class="footer-col" aria-labelledby="fc-dev">
-        <h4 id="fc-dev" data-i18n="footer.dev">Розробка</h4>
+        <h4 id="fc-dev" data-i18n="footer.dev">Development</h4>
         <a href="https://github.com/77450danik/project-arctic" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/77450danik/project-arctic/tree/main/docs" target="_blank" rel="noopener" data-i18n="footer.docs">Документація</a>
-        <a href="https://github.com/77450danik/project-arctic/releases" target="_blank" rel="noopener" data-i18n="footer.releases">Релізи</a>
-        <a href="https://huggingface.co/blastforce/arctic" target="_blank" rel="noopener" data-i18n="footer.images">Образи</a>
+        <a href="https://github.com/77450danik/project-arctic/tree/main/docs/en" target="_blank" rel="noopener" data-i18n="footer.docs">Docs</a>
+        <a href="https://github.com/77450danik/project-arctic/releases" target="_blank" rel="noopener" data-i18n="footer.releases">Releases</a>
+        <a href="https://huggingface.co/blastforce/arctic" target="_blank" rel="noopener" data-i18n="footer.images">Images</a>
       </nav>
 
       <nav class="footer-col" aria-labelledby="fc-help">
-        <h4 id="fc-help" data-i18n="footer.help">Допомога</h4>
-        <a href="https://github.com/77450danik/project-arctic/blob/main/docs/install.md" target="_blank" rel="noopener" data-i18n="footer.install">Встановлення</a>
-        <a href="https://github.com/77450danik/project-arctic/blob/main/docs/build.md" target="_blank" rel="noopener" data-i18n="footer.build">Збірка з джерел</a>
-        <a href="https://github.com/77450danik/project-arctic/issues" target="_blank" rel="noopener" data-i18n="footer.bug">Повідомити про помилку</a>
+        <h4 id="fc-help" data-i18n="footer.help">Help</h4>
+        <a href="https://github.com/77450danik/project-arctic/blob/main/docs/en/INSTALL.md" target="_blank" rel="noopener" data-i18n="footer.install">Installation</a>
+        <a href="https://github.com/77450danik/project-arctic/blob/main/docs/en/BUILD.md" target="_blank" rel="noopener" data-i18n="footer.build">Build from source</a>
+        <a href="https://github.com/77450danik/project-arctic/discussions" target="_blank" rel="noopener">Discussions</a>
+        <a href="https://github.com/77450danik/project-arctic/issues" target="_blank" rel="noopener" data-i18n="footer.bug">Report a bug</a>
       </nav>
     </div>
 
     <div class="container footer-bottom">
-      <span data-i18n="footer.copy">© 2026 Project Arctic. Не пов'язано з Microsoft.</span>
-      <a class="footer-credit" href="https://commons.wikimedia.org/wiki/File:Matterhorn_by_Moonlight_(26657356427).jpg" target="_blank" rel="noopener" data-i18n="footer.credit">Фото гір: Willi Winzig, CC BY 2.0</a>
-      <div class="segmented segmented-sm" role="group" aria-label="Мова">
-        <button type="button" class="seg-btn is-active" data-lang="uk">UA</button>
-        <button type="button" class="seg-btn" data-lang="en">EN</button>
+      <span data-i18n="footer.copy">© 2026 Project Arctic. Not affiliated with Microsoft.</span>
+      <a class="footer-credit" href="https://commons.wikimedia.org/wiki/File:Matterhorn_by_Moonlight_(26657356427).jpg" target="_blank" rel="noopener" data-i18n="footer.credit">Mountain photo: Willi Winzig, CC BY 2.0</a>
+      <div class="segmented segmented-sm" role="group" aria-label="Language">
+        <button type="button" class="seg-btn" data-lang="uk">UA</button>
+        <button type="button" class="seg-btn is-active" data-lang="en">EN</button>
       </div>
     </div>
 
@@ -285,7 +306,7 @@
   </footer>
 
   <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true">
-    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Закрити">
+    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close">
       <svg viewBox="0 0 10 10" width="12" height="12" aria-hidden="true"><path d="M0.5 0.5L9.5 9.5M9.5 0.5L0.5 9.5"/></svg>
     </button>
     <img id="lightbox-img" src="" alt="" />

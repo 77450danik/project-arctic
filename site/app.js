@@ -136,7 +136,9 @@
     }
   };
 
-  let lang = "uk";
+  const BASE = document.documentElement.dataset.base || "";
+  const STATIC_LANG = document.documentElement.dataset.staticLang || "en";
+  let lang = STATIC_LANG;
   let release = null;
   let shotCapKey = "s.explorerCap";
 
@@ -144,12 +146,13 @@
   function pickLang() {
     const q = new URLSearchParams(location.search).get("lang");
     if (q === "en" || q === "uk") return q;
+    if (document.documentElement.dataset.lockLang === "1") return STATIC_LANG;
     try {
       const saved = localStorage.getItem("arctic_lang");
       if (saved === "en" || saved === "uk") return saved;
     } catch (_) {}
-    // crawlers index the page as written (Ukrainian)
-    if (/bot|crawl|spider|slurp/i.test(navigator.userAgent)) return "uk";
+    // crawlers index each page in its static HTML language
+    if (/bot|crawl|spider|slurp/i.test(navigator.userAgent)) return STATIC_LANG;
     return /^(uk|ru|be)\b/i.test(navigator.language || "") ? "uk" : "en";
   }
 
@@ -210,7 +213,7 @@
   }
 
   async function fromManifest() {
-    const res = await fetch("latest.json", { cache: "no-cache" });
+    const res = await fetch(BASE + "latest.json", { cache: "no-cache" });
     if (!res.ok) return null;
     const m = await res.json();
     if (!m || !m.iso || !m.iso.url) return null;
@@ -260,7 +263,7 @@
   }
 
   function setHero(src) {
-    if (heroImg) heroImg.src = src;
+    if (heroImg) heroImg.src = BASE + src;
     document.querySelectorAll("[data-hero-src]").forEach((b) => b.classList.toggle("is-active", b.dataset.heroSrc === src));
   }
 
@@ -302,7 +305,7 @@
         t.classList.toggle("is-active", t === tab);
         t.setAttribute("aria-selected", t === tab ? "true" : "false");
       });
-      if (shotImg) shotImg.src = tab.dataset.img;
+      if (shotImg) shotImg.src = BASE + tab.dataset.img;
       shotCapKey = tab.dataset.cap;
       const cap = document.getElementById("shot-cap");
       if (cap) cap.textContent = I18N[lang][shotCapKey] || "";

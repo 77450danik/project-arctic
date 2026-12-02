@@ -1,7 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://77450danik.github.io/project-arctic/</loc>
-    <lastmod>2026-11-28</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://77450danik.github.io/project-arctic/" />
+    <xhtml:link rel="alternate" hreflang="uk" href="https://77450danik.github.io/project-arctic/uk/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://77450danik.github.io/project-arctic/" />
+    <lastmod>2026-12-02</lastmod>
+  </url>
+  <url>
+    <loc>https://77450danik.github.io/project-arctic/uk/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://77450danik.github.io/project-arctic/" />
+    <xhtml:link rel="alternate" hreflang="uk" href="https://77450danik.github.io/project-arctic/uk/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://77450danik.github.io/project-arctic/" />
+    <lastmod>2026-12-02</lastmod>
   </url>
 </urlset>

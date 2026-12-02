@@ -1,0 +1,45 @@
+name: App / Game Compatibility Report
+description: Report how a Windows application or game runs on Project Arctic
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: input
+    id: app_name
+    attributes:
+      label: Application or Game Name
+      placeholder: "e.g. Counter-Strike 2, Blender 4.x, FL Studio"
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Result
+      options:
+        - Works (playable / usable)
+        - Runs with minor issues
+        - Launches then crashes / freezes
+        - Fails to start
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment & GPU
+      options:
+        - Real Hardware — Intel GPU
+        - Real Hardware — AMD GPU
+        - Real Hardware — NVIDIA GPU
+        - Real Hardware — Hybrid / Optimus
+        - QEMU / Virtual Machine
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Build / Commit
+      placeholder: "e.g. dev 271cd99"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Details, FPS, & Logs
+      description: Mention rendering API (D3D11/D3D12/Vulkan/OpenGL), workarounds if any, or errors from `nt.log`.

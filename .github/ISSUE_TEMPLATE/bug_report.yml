@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a crash, BSOD, boot failure, or regression in Project Arctic
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly (freeze, BSOD, display glitch, audio/Wi-Fi failure, etc.).
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - Real Hardware (Live USB)
+        - Real Hardware (Internal SSD)
+        - QEMU / VM
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Build / Commit
+      placeholder: "e.g. dev 271cd99 or 2026-11-26"
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware Specifications
+      description: CPU, GPU(s), RAM, storage/USB model, UEFI/BIOS + Secure Boot status.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Boot from...
+        2. Launch...
+        3. Observe...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (`C:\Windows\Logs\Arctic\`)
+      description: Attach or paste relevant lines from `kernel.log`, `host.log`, `nt.log`, or `hang-*.txt`.
