@@ -12,3 +12,4 @@ If you discover a security vulnerability (for example in `win32k` kernel syscall
 - Report it privately via [GitHub Security Advisories](https://github.com/77450danik/project-arctic/security/advisories/new) or email `dnsystems@email.ua`.
 
 We will acknowledge reports and work on a fix as quickly as possible.
+

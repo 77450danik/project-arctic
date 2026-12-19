@@ -22,3 +22,4 @@ By submitting a pull request, you agree to license your contributions under the 
 - **LGPL-2.1+** for Arctic runtime, Win32 system processes, bridge modules, and Wine patches ([`LICENSE`](LICENSE)).
 - **GPL-2.0** for Linux kernel patches and kernel modules.
 - **GPL-2.0+ / LGPL-2.1+** for ReactOS shell/system patches.
+

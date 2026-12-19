@@ -27,3 +27,4 @@ Like mainstream Linux distributions (Ubuntu, Fedora/Nobara, Pop!_OS, SteamOS), p
 | **Shim & Limine** | Debian/rhboot (shim), Limine | BSD-2-Clause | UEFI Secure Boot chain (`shimx64.efi`) and bootloader (`Limine`) |
 
 If you build Project Arctic from source (`docs/build.md` / `docs/en/BUILD.md`), all Arctic components, patches, and build scripts in this repository are open source.
+

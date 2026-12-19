@@ -43,3 +43,4 @@ body:
     attributes:
       label: Logs (`C:\Windows\Logs\Arctic\`)
       description: Attach or paste relevant lines from `kernel.log`, `host.log`, `nt.log`, or `hang-*.txt`.
+

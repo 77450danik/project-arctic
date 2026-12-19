@@ -20,3 +20,4 @@ Examples of unacceptable behavior include:
 ## Enforcement
 
 Project maintainers are responsible for clarifying and enforcing our standards of acceptable behavior. Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the repository maintainers via GitHub Issues or `dnsystems@email.ua`.
+
