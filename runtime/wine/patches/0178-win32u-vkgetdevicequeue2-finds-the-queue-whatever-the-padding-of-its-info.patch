@@ -1,0 +1,28 @@
+From: Project Arctic
+Subject: win32u: vkGetDeviceQueue2 finds the queue whatever the padding of its info.
+
+llama.cpp's Vulkan backend (Ollama, LM Studio, koboldcpp) died loading
+any model: "vkQueueSubmit Exception 0xc0000005 in Unix call", exit 3. It
+takes its queues with vkGetDeviceQueue2 on a vk::DeviceQueueInfo2 that
+C++ value-initializes through the constructor, so the 4 bytes after sType
+and after queueIndex hold whatever was on its stack. device_find_queue
+compared the whole structure with memcmp, padding included: no queue
+matched, the program got VK_NULL_HANDLE and its first submission faulted.
+The fields are compared now (sType is the caller's, pNext is cleared).
+Upstream Wine has the same memcmp.
+---
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -894,7 +894,11 @@
+     struct vulkan_device *device = vulkan_device_from_handle( client_device );
+
+     for (struct vulkan_queue *queue = device->queues; queue < device->queues + device->queue_count; queue++)
+-        if (!memcmp( &queue->info, info, sizeof(*info) )) return queue->client.queue;
++        /* field by field: the padding of the program's structure is whatever was
++         * in its memory (C++ value-initialization of vk::DeviceQueueInfo2) */
++        if (queue->info.flags == info->flags && queue->info.queueFamilyIndex == info->queueFamilyIndex &&
++            queue->info.queueIndex == info->queueIndex)
++            return queue->client.queue;
+
+     return VK_NULL_HANDLE;
+ }

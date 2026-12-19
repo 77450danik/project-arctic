@@ -73,6 +73,7 @@ parser.add_argument("--gpu", action="store_true",
                     help="3D on this PC's graphics card (virtio-gpu with virgl): dwm composes on a real GPU, "
                          "as on hardware, instead of llvmpipe on the CPU. Not working yet: with SDL on the "
                          "NVIDIA card the guest stops right after virtio-gpu starts")
+parser.add_argument("--display", help="QEMU's -display as it is, in place of the one picked (e.g. gtk,gl=on)")
 parser.add_argument("--disk", action="append", default=[],
                     help="a raw disk image attached as an internal disk (repeatable)")
 parser.add_argument("--sound", action="store_true",
@@ -88,8 +89,8 @@ for path in (serial, shot):
         os.remove(path)
 
 cmd = [QEMU] + ([] if args.tcg else ["-accel", "whpx,kernel-irqchip=" + args.kernel_irqchip]) + ["-accel", "tcg", "-m", "4096", "-smp", "4",
-       "-display", "egl-headless" if args.headless and args.gpu else "none" if args.headless
-       else "sdl,gl=on" if args.gpu else "gtk",
+       "-display", args.display or ("egl-headless" if args.headless and args.gpu else "none" if args.headless
+       else "sdl,gl=on" if args.gpu else "gtk"),
        "-rtc", "base=localtime",  # as a PC that Windows runs on keeps its clock
        "-name", "Arctic", "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet", "-device", "usb-kbd", "-device", "usb-mouse",  # a USB keyboard, as real PCs have: the kernel repeats its keys
       

@@ -1,0 +1,259 @@
+From: Project Arctic
+Subject: services, wtsapi32, sechost: the logon's session as Windows tells services of it.
+
+G HUB's updater (a service, SYSTEM) starts the agent in the user's session,
+the agent sets the mouse's lighting. After a restart it never did: asked for
+the console session's user, wtsapi32 answered with the caller's own name,
+SYSTEM, and the updater waited for a logon the SCM never told it of. The
+agent came only when the user opened G HUB, and its window hung on
+"Loading applications" or "Loading update status".
+
+- wtsapi32: a session's user (WTSUserName, WTSSessionInfo) is the one whose
+  shell runs in it; before the shell, SYSTEM hears there is none, as Windows
+  says before the logon; WTSQueryUserToken then fails with ERROR_NO_TOKEN
+  for SYSTEM, which started the agent as SYSTEM.
+- services: once the session has started and its shell runs, the services
+  that accept SERVICE_ACCEPT_SESSIONCHANGE hear WTS_CONSOLE_CONNECT and
+  WTS_SESSION_LOGON with the session's WTSSESSION_NOTIFICATION.
+- sechost: a session change reaches HandlerEx with its kind and the
+  notification, apart, as Windows passes them.
+---
+diff -ruN a/dlls/sechost/service.c b/dlls/sechost/service.c
+--- a/dlls/sechost/service.c	2026-11-29 05:36:08.875984100 +0100
++++ b/dlls/sechost/service.c	2026-11-29 05:34:40.104986300 +0100
+@@ -1660,6 +1660,10 @@
+ 
+     if (control == SERVICE_CONTROL_START)
+         ret = service_handle_start( service, data, data_size );
++    /* Arctic: a session's change comes with its kind (WTS_SESSION_LOGON...)
++     * ahead of the WTSSESSION_NOTIFICATION, as the handler gets them apart */
++    else if (control == SERVICE_CONTROL_SESSIONCHANGE && service->handler && data_size > sizeof(DWORD))
++        ret = service->handler( control, *(const DWORD *)data, (BYTE *)data + sizeof(DWORD), service->context );
+     else if (service->handler)
+         ret = service->handler( control, 0, (void *)data, service->context );
+     return ret;
+diff -ruN a/dlls/wtsapi32/wtsapi32.c b/dlls/wtsapi32/wtsapi32.c
+--- a/dlls/wtsapi32/wtsapi32.c	2026-11-29 05:36:08.873984100 +0100
++++ b/dlls/wtsapi32/wtsapi32.c	2026-11-29 05:39:15.770979400 +0100
+@@ -545,6 +545,44 @@
+ /************************************************************
+  *                WTSQuerySessionInformationW  (WTSAPI32.@)
+  */
++static HANDLE session_shell_token(ULONG session_id);
++
++/* Arctic: the user of a session is the one logged on to it, whose shell
++ * runs there, not whoever asks: a service (SYSTEM) asking for the console's
++ * user got "SYSTEM" and took the session for one nobody had logged on to
++ * (G HUB's updater then never started the agent, nor the mouse's lighting).
++ * No shell yet: a user asks of itself, SYSTEM hears there is none, as in
++ * Windows before the logon. */
++static void session_user_name(DWORD session_id, WCHAR *name, DWORD len)
++{
++    BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
++    TOKEN_USER *user = (TOKEN_USER *)buffer;
++    WCHAR domain[MAX_COMPUTERNAME_LENGTH + 64];
++    DWORD size = sizeof(buffer), name_len = len, domain_len = ARRAY_SIZE(domain);
++    SID_NAME_USE use;
++    HANDLE token;
++
++    name[0] = 0;
++    if (session_id == WTS_CURRENT_SESSION && !ProcessIdToSessionId(GetCurrentProcessId(), &session_id)) return;
++    if ((token = session_shell_token(session_id)))
++    {
++        if (!GetTokenInformation(token, TokenUser, user, size, &size) ||
++            !LookupAccountSidW(NULL, user->User.Sid, name, &name_len, domain, &domain_len, &use))
++            name[0] = 0;
++        CloseHandle(token);
++        return;
++    }
++    size = sizeof(buffer);
++    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
++    {
++        BOOL system = GetTokenInformation(token, TokenUser, user, size, &size) &&
++                      IsWellKnownSid(user->User.Sid, WinLocalSystemSid);
++        CloseHandle(token);
++        if (system) return;
++    }
++    GetUserNameW(name, &len);
++}
++
+ BOOL WINAPI WTSQuerySessionInformationW(HANDLE server, DWORD session_id, WTS_INFO_CLASS class, WCHAR **buffer, DWORD *count)
+ {
+     TRACE("%p 0x%08lx %d %p %p\n", server, session_id, class, buffer, count);
+@@ -584,7 +622,8 @@
+         WCHAR *username;
+ 
+         if (!(username = malloc(size * sizeof(WCHAR)))) return FALSE;
+-        GetUserNameW(username, &size);
++        session_user_name(session_id, username, size);
++        size = lstrlenW(username) + 1;
+         *buffer = username;
+         *count = size * sizeof(WCHAR);
+         return TRUE;
+@@ -622,8 +661,7 @@
+         wcscpy(info->WinStationName, L"Console");
+         size = sizeof(info->Domain) / sizeof(WCHAR);
+         GetComputerNameW(info->Domain, &size);
+-        size = sizeof(info->UserName) / sizeof(WCHAR);
+-        GetUserNameW(info->UserName, &size);
++        session_user_name(session_id, info->UserName, ARRAY_SIZE(info->UserName));
+         GetSystemTimeAsFileTime(&ft);
+         info->CurrentTime.LowPart = ft.dwLowDateTime;
+         info->CurrentTime.HighPart = ft.dwHighDateTime;
+@@ -683,6 +721,30 @@
+ 
+     if ((*token = session_shell_token(session_id))) return TRUE;
+ 
++    /* Arctic: no user's shell in the session yet: SYSTEM is told there is
++     * no token, as Windows tells it before the logon, and waits for
++     * WTS_SESSION_LOGON; its own token would start the user's program as
++     * SYSTEM */
++    {
++        BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
++        TOKEN_USER *user = (TOKEN_USER *)buffer;
++        DWORD size = sizeof(buffer);
++        HANDLE own;
++
++        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own))
++        {
++            BOOL system = GetTokenInformation(own, TokenUser, user, size, &size) &&
++                          IsWellKnownSid(user->User.Sid, WinLocalSystemSid);
++            CloseHandle(own);
++            if (system)
++            {
++                *token = NULL;
++                SetLastError(ERROR_NO_TOKEN);
++                return FALSE;
++            }
++        }
++    }
++
+     return DuplicateHandle(GetCurrentProcess(), GetCurrentProcessToken(),
+                            GetCurrentProcess(), token,
+                            0, FALSE, DUPLICATE_SAME_ACCESS);
+diff -ruN a/programs/services/services.c b/programs/services/services.c
+--- a/programs/services/services.c	2026-11-29 05:36:08.878984100 +0100
++++ b/programs/services/services.c	2026-11-29 05:37:13.328982400 +0100
+@@ -29,6 +29,15 @@
+ #include <rpc.h>
+ #include <userenv.h>
+ #include <setupapi.h>
++#include <tlhelp32.h>
++
++/* winuser.h's, past Wine's copy of it */
++#ifndef WTS_CONSOLE_CONNECT
++#define WTS_CONSOLE_CONNECT 0x1
++#endif
++#ifndef WTS_SESSION_LOGON
++#define WTS_SESSION_LOGON   0x5
++#endif
+ 
+ #include "wine/debug.h"
+ #include "svcctl.h"
+@@ -531,6 +540,98 @@
+     unsigned int count;
+ };
+ 
++/* Arctic: the logon's session, as Windows' SCM tells services of it. A
++ * service that accepts SERVICE_ACCEPT_SESSIONCHANGE starts the programs of a
++ * user's session when it hears WTS_SESSION_LOGON (G HUB's updater its agent,
++ * which sets the mouse's lighting); without it they started only when the
++ * user opened the program, if at all. */
++
++/* the session of the user's shell, once it runs */
++static BOOL session_shell_running(DWORD *session_id)
++{
++    PROCESSENTRY32W entry = { sizeof(entry) };
++    HANDLE snapshot;
++    BOOL found = FALSE;
++
++    if ((snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)) == INVALID_HANDLE_VALUE) return FALSE;
++    if (Process32FirstW(snapshot, &entry)) do
++    {
++        if (!wcsicmp(entry.szExeFile, L"explorer.exe") && ProcessIdToSessionId(entry.th32ProcessID, session_id))
++            found = TRUE;
++    } while (!found && Process32NextW(snapshot, &entry));
++    CloseHandle(snapshot);
++    return found;
++}
++
++struct session_target
++{
++    struct service_entry *service;
++    struct process_entry *process;
++};
++
++static void notify_session_change(struct scmdatabase *db, DWORD event, DWORD session_id)
++{
++    /* sechost hands the handler the kind and the WTSSESSION_NOTIFICATION after it */
++    struct { DWORD event, size, session_id; } data = { event, 2 * sizeof(DWORD), session_id };
++    struct session_target *targets = NULL, *grown;
++    struct service_entry *service;
++    unsigned int count = 0, i;
++    DWORD result;
++
++    scmdatabase_lock(db);
++    LIST_FOR_EACH_ENTRY(service, &db->services, struct service_entry, entry)
++    {
++        if (service->status.dwCurrentState != SERVICE_RUNNING ||
++            !(service->status.dwControlsAccepted & SERVICE_ACCEPT_SESSIONCHANGE) ||
++            !service->process || service->shared_process)
++            continue;
++        if (!(grown = realloc(targets, (count + 1) * sizeof(*targets)))) break;
++        targets = grown;
++        targets[count].service = grab_service(service);
++        targets[count].process = grab_process(service->process);
++        count++;
++    }
++    scmdatabase_unlock(db);
++
++    for (i = 0; i < count; i++)
++    {
++        struct process_entry *process = targets[i].process;
++
++        WINE_TRACE("session change %lu of session %lu to %s\n", event, session_id,
++                   wine_dbgstr_w(targets[i].service->name));
++        if (WaitForSingleObject(process->control_mutex, 30000) == WAIT_OBJECT_0)
++        {
++            process_send_control(process, FALSE, targets[i].service->name, SERVICE_CONTROL_SESSIONCHANGE,
++                                 (const BYTE *)&data, sizeof(data), &result);
++            ReleaseMutex(process->control_mutex);
++        }
++        release_process(process);
++        release_service(targets[i].service);
++    }
++    free(targets);
++}
++
++static DWORD WINAPI session_watch_proc(void *arg)
++{
++    struct scmdatabase *db = arg;
++    DWORD session_id = 0;
++    HANDLE session;
++    int i;
++
++    if (!(session = CreateEventW(NULL, TRUE, FALSE, L"Global\\__arctic_session_started"))) return 0;
++    WaitForSingleObject(session, INFINITE);
++    CloseHandle(session);
++
++    /* the user's token is the shell's (wtsapi32's WTSQueryUserToken): the
++     * services hear of the logon once it runs, the programs' services
++     * started beside it by then */
++    for (i = 0; i < 240 && !session_shell_running(&session_id); i++) Sleep(250);
++    Sleep(1000);
++    notify_session_change(db, WTS_CONSOLE_CONNECT, session_id);
++    notify_session_change(db, WTS_SESSION_LOGON, session_id);
++    return 0;
++}
++
+ /* Arctic: as in Windows, the start does not wait for the services of programs:
+  * they come up beside it. One that hung or crashed over and over kept wineboot,
+  * and with it "Робота з оновленнями" and the desktop, waiting for minutes. */
+@@ -1691,6 +1792,7 @@
+     if ((err = RPC_Init()) == ERROR_SUCCESS)
+     {
+         scmdatabase_autostart_services(active_database);
++        CloseHandle(CreateThread(NULL, 0, session_watch_proc, active_database, 0, NULL));
+         process_monitor_thread = CreateThread(NULL, 0, process_monitor_thread_proc, NULL, 0, NULL);
+         SetEvent(started_event);
+         WaitForSingleObject(exit_event, INFINITE);

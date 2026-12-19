@@ -1,0 +1,108 @@
+From: Project Arctic
+Subject: ntdll: WNF states, as WinUI 3 reads and subscribes to them.
+
+WinUI 3's compositor (dwmcorei.dll) and FrameworkUdk of the Windows App SDK
+import NtQueryWnfStateData, RtlSubscribeWnfStateChangeNotification and
+RtlUnsubscribeWnfStateChangeNotification; the compositor's thread stopped on
+the missing export when it subscribed. A state has no data yet (success,
+no bytes, change stamp 0) and a subscription hears of no change, as Windows
+answers for a state nothing has published.
+---
+diff -ruN a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+--- a/dlls/ntdll/ntdll.spec	2026-11-30 02:14:47.103380900 +0100
++++ b/dlls/ntdll/ntdll.spec	2026-11-30 03:15:43.999288700 +0100
+@@ -358,6 +358,7 @@
+ @ stdcall -syscall=0x0017 NtQueryValueKey(long ptr long ptr long ptr)
+ @ stdcall -syscall=0x0023 NtQueryVirtualMemory(long ptr long ptr long ptr)
+ @ stdcall -syscall=0x0049 NtQueryVolumeInformationFile(long ptr ptr long long)
++@ stdcall NtQueryWnfStateData(ptr ptr ptr ptr ptr ptr)
+ @ stdcall -syscall=0x0045 NtQueueApcThread(long ptr long long long)
+ @ stdcall -syscall NtQueueApcThreadEx(long long ptr long long long)
+ @ stdcall -syscall NtQueueApcThreadEx2(long long long ptr long long long)
+@@ -1066,6 +1067,7 @@
+ @ stdcall RtlStringFromGUID(ptr ptr)
+ @ stdcall RtlSubAuthorityCountSid(ptr)
+ @ stdcall RtlSubAuthoritySid(ptr long)
++@ stdcall RtlSubscribeWnfStateChangeNotification(ptr int64 long ptr ptr ptr long long)
+ @ stdcall RtlSubtreePredecessor(ptr)
+ @ stdcall RtlSubtreeSuccessor(ptr)
+ @ stdcall RtlSystemTimeToLocalTime(ptr ptr)
+@@ -1074,6 +1076,7 @@
+ @ stdcall RtlTimeToSecondsSince1970(ptr ptr)
+ @ stdcall RtlTimeToSecondsSince1980(ptr ptr)
+ @ stdcall RtlTimeToTimeFields (ptr ptr)
++@ stdcall RtlUnsubscribeWnfStateChangeNotification(ptr)
+ # @ stub RtlTraceDatabaseAdd
+ # @ stub RtlTraceDatabaseCreate
+ # @ stub RtlTraceDatabaseDestroy
+@@ -1443,6 +1446,7 @@
+ @ stdcall -private ZwQueryValueKey(long ptr long ptr long ptr) NtQueryValueKey
+ @ stdcall -private ZwQueryVirtualMemory(long ptr long ptr long ptr) NtQueryVirtualMemory
+ @ stdcall -private ZwQueryVolumeInformationFile(long ptr ptr long long) NtQueryVolumeInformationFile
++@ stdcall -private ZwQueryWnfStateData(ptr ptr ptr ptr ptr ptr) NtQueryWnfStateData
+ @ stdcall -private ZwQueueApcThread(long ptr long long long) NtQueueApcThread
+ @ stdcall -private ZwQueueApcThreadEx(long long ptr long long long) NtQueueApcThreadEx
+ @ stdcall -private ZwQueueApcThreadEx2(long long long ptr long long long) NtQueueApcThreadEx2
+diff -ruN a/dlls/ntdll/rtl.c b/dlls/ntdll/rtl.c
+--- a/dlls/ntdll/rtl.c	2026-11-30 02:14:47.103380900 +0100
++++ b/dlls/ntdll/rtl.c	2026-11-30 03:15:44.001288700 +0100
+@@ -1677,3 +1677,59 @@
+     memcpy(device_form, unknown_form, form_length);
+     return STATUS_SUCCESS;
+ }
++
++/* Arctic: Windows Notification Facility states, as WinUI 3's compositor
++ * (dwmcorei.dll) and FrameworkUdk of the Windows App SDK use them while they
++ * start: a state with no data yet, a subscription that hears of no change.
++ * They stopped at once on the missing exports. */
++struct wnf_subscription
++{
++    ULONGLONG state_name;
++    void *callback;
++    void *context;
++};
++
++/*********************************************************************
++ *           NtQueryWnfStateData   [NTDLL.@]
++ */
++NTSTATUS WINAPI NtQueryWnfStateData( const ULONGLONG *state_name, const GUID *type_id, const void *scope,
++                                     ULONG *change_stamp, void *buffer, ULONG *size )
++{
++    TRACE( "%s, %p, %p, %p, %p, %p\n", state_name ? wine_dbgstr_longlong(*state_name) : "(null)",
++           type_id, scope, change_stamp, buffer, size );
++    if (!state_name || !size) return STATUS_INVALID_PARAMETER;
++    if (change_stamp) *change_stamp = 0;
++    *size = 0;
++    return STATUS_SUCCESS;
++}
++
++/*********************************************************************
++ *           RtlSubscribeWnfStateChangeNotification   [NTDLL.@]
++ */
++NTSTATUS WINAPI RtlSubscribeWnfStateChangeNotification( void **subscription, ULONGLONG state_name,
++                                                        ULONG change_stamp, void *callback, void *context,
++                                                        const GUID *type_id, ULONG group, ULONG flags )
++{
++    struct wnf_subscription *sub;
++
++    TRACE( "%p, %s, %lu, %p, %p, %p, %lu, %#lx\n", subscription, wine_dbgstr_longlong(state_name),
++           change_stamp, callback, context, type_id, group, flags );
++    if (!subscription || !callback) return STATUS_INVALID_PARAMETER;
++    if (!(sub = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*sub) ))) return STATUS_NO_MEMORY;
++    sub->state_name = state_name;
++    sub->callback = callback;
++    sub->context = context;
++    *subscription = sub;
++    return STATUS_SUCCESS;
++}
++
++/*********************************************************************
++ *           RtlUnsubscribeWnfStateChangeNotification   [NTDLL.@]
++ */
++NTSTATUS WINAPI RtlUnsubscribeWnfStateChangeNotification( void *subscription )
++{
++    TRACE( "%p\n", subscription );
++    if (!subscription) return STATUS_INVALID_PARAMETER;
++    RtlFreeHeap( GetProcessHeap(), 0, subscription );
++    return STATUS_SUCCESS;
++}

@@ -71,6 +71,9 @@ if [ -d "$OUT/kernel/nvidia-legacy" ]; then
     cp -a "$OUT/kernel/nvidia-legacy" "$RFS/usr/lib/arctic/"
 fi
 cp -a "$OUT/wine/usr/." "$RFS/usr/"
+# wineserver, for making C: below only (this kernel may have no ntos): it is
+# taken out again before the image is packed
+install -m755 "$OUT/wine/build-tools/ntexec" "$RFS/usr/bin/ntexec"
 # Wine's fonts become files of C:\Windows\Fonts (ci/wine-fonts.py, below): its
 # data directory keeps none, or Wine would register them by their Unix paths
 WINE_FONTS="$OUT/wine-fonts"
@@ -137,6 +140,13 @@ mkdir -p "$HOME"
 ntloader winboot.exe --init
 ntloader reg.exe add 'HKCU\Control Panel\Desktop' /v Wallpaper /d 'C:\Windows\Web\Wallpaper\Arctic\img0.jpg' /f
 ntloader reg.exe add 'HKCU\Control Panel\Desktop' /v WallpaperStyle /d 10 /f
+ntloader reg.exe add 'HKCU\Software\Arctic\Wallpaper' /v Active /t REG_DWORD /d 1 /f
+ntloader reg.exe add 'HKCU\Software\Arctic\Wallpaper' /v Path /d 'C:\Windows\Web\Wallpaper\Arctic\alps_snowy_peaks_1080p.mp4' /f
+ntloader reg.exe add 'HKCU\Software\Arctic\Wallpaper' /v Fit /t REG_DWORD /d 0 /f
+ntloader reg.exe add 'HKCU\Software\Arctic\Wallpaper' /v Loop /t REG_DWORD /d 1 /f
+ntloader reg.exe add 'HKCU\Software\Arctic\Wallpaper' /v PauseFullscreen /t REG_DWORD /d 1 /f
+ntloader reg.exe add 'HKCU\Software\Arctic\Wallpaper' /v AutoStart /t REG_DWORD /d 1 /f
+ntloader reg.exe add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v ArcticWallpaper /d '"C:\Windows\System32\arcticwall.exe" --daemon' /f
 for reg in /usr/share/arctic/registry/*.reg; do ntloader reg.exe import "Z:$reg"; done
 ntexec -w
 EOF
@@ -173,6 +183,7 @@ mkdir -p "$PFX/drive_c/windows/Web/Wallpaper/Arctic"
 # low-integrity programs such as browsers look it up and give up without it
 for profile in "$PFX"/drive_c/users/*/AppData; do mkdir -p "$profile/LocalLow"; done
 cp "$ROOT/WALLPAPER.jpg" "$PFX/drive_c/windows/Web/Wallpaper/Arctic/img0.jpg"
+cp -a "$ROOT/runtime/wallpapers/bundled/." "$PFX/drive_c/windows/Web/Wallpaper/Arctic/"
 # Parts of ReactOS (ci/build-reactos.sh), when they are built
 REACTOS=${REACTOS_OUT:-$ROOT/out/reactos}
 if [ -d "$REACTOS/Windows" ]; then
@@ -301,11 +312,18 @@ rm -f "$PFX"/drive_c/windows/{system32,syswow64}/iexplore.exe "$RFS"/usr/lib/nt/
 rm -f "$PFX"/drive_c/windows/{system32,syswow64}/winecfg.exe "$RFS"/usr/lib/nt/*-windows/winecfg.exe
 python3 "$ROOT/ci/mklnk.py" "$PFX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Internet Explorer.lnk" \
     'C:\Program Files\Internet Explorer\iexplore.exe'
+# Device Manager in Administrative Tools (Control Panel), its item there too
+# (runtime/registry/devmgmt.reg)
+mkdir -p "$PFX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools"
+python3 "$ROOT/ci/mklnk.py" \
+    "$PFX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools/Диспетчер пристроїв.lnk" \
+    'C:\windows\system32\devmgmt.exe'
 
 mkdir -p "$PFX/drive_c/windows/system32/config"
 cp "$PFX/system.reg" "$PFX/user.reg" "$PFX/userdef.reg" "$PFX/.update-timestamp" "$PFX/drive_c/windows/system32/config/"
 mv "$PFX" "$OUT/prefix"
 rm -rf "$RFS/var/tmp/"*
+rm -f "$RFS/usr/bin/ntexec"
 
 # NVIDIA's parts for X11, Vulkan SC, data-centre GPUs, CUDA debugging and daemons
 rm -rf "$RFS"/usr/lib/nvidia/xorg "$RFS"/usr/lib/xorg "$RFS"/usr/share/vulkansc

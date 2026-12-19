@@ -1,0 +1,106 @@
+From: Project Arctic
+Subject: d2d1: the factory's private interface WinUI 3's compositor asks for.
+
+The Windows App SDK's compositor (dwmcorei.dll) creates an ID2D1Factory1
+and asks it for {6f72c0a2-6db7-46e9-9b62-b58a23f4928b}, which d2d1 has on
+Windows 10 and 11; on E_NOINTERFACE its DllMain failed and no WinUI 3
+program could start (G HUB's tray, which starts the agent that sets the
+mouse's lighting). The interface is undocumented: the method the compositor
+calls when it loads is taken, the others answer E_NOTIMPL.
+---
+diff -ruN a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
+--- a/dlls/d2d1/factory.c	2026-11-30 02:11:56.486385200 +0100
++++ b/dlls/d2d1/factory.c	2026-11-30 03:15:44.044288700 +0100
+@@ -97,6 +97,72 @@
+     return S_OK;
+ }
+ 
++/* Arctic: the factory's private interface that the Windows App SDK's
++ * compositor (dwmcorei.dll, every WinUI 3 program) asks for when it loads,
++ * as Windows 10 and 11 have it: without it the compositor's DllMain failed
++ * and no WinUI 3 program could start. It is undocumented; the compositor
++ * calls its fourth method when it loads (taken), and nothing else of it yet;
++ * the others answer E_NOTIMPL. */
++static const GUID IID_d2d_factory_private = {0x6f72c0a2,0x6db7,0x46e9,{0x9b,0x62,0xb5,0x8a,0x23,0xf4,0x92,0x8b}};
++
++#define D2D_PRIVATE_SLOTS 40
++
++struct d2d_factory_private
++{
++    const void *const *vtbl;
++    LONG refcount;
++    ID2D1Factory7 *factory;
++};
++
++static HRESULT WINAPI d2d_factory_private_QueryInterface(struct d2d_factory_private *iface, REFIID iid, void **out)
++{
++    if (IsEqualGUID(iid, &IID_d2d_factory_private))
++    {
++        InterlockedIncrement(&iface->refcount);
++        *out = iface;
++        return S_OK;
++    }
++    return ID2D1Factory7_QueryInterface(iface->factory, iid, out);
++}
++
++static ULONG WINAPI d2d_factory_private_AddRef(struct d2d_factory_private *iface)
++{
++    return InterlockedIncrement(&iface->refcount);
++}
++
++static ULONG WINAPI d2d_factory_private_Release(struct d2d_factory_private *iface)
++{
++    ULONG refcount = InterlockedDecrement(&iface->refcount);
++
++    if (!refcount)
++    {
++        ID2D1Factory7_Release(iface->factory);
++        free(iface);
++    }
++    return refcount;
++}
++
++/* called by the compositor when it loads; what it sets is not known */
++static HRESULT WINAPI d2d_factory_private_method3(struct d2d_factory_private *iface, ULONG_PTR arg)
++{
++    TRACE("iface %p, arg %#Ix.\n", iface, arg);
++    return S_OK;
++}
++
++static HRESULT WINAPI d2d_factory_private_not_known(struct d2d_factory_private *iface)
++{
++    static LONG once;
++    if (!InterlockedExchange(&once, 1)) FIXME("iface %p: a private method not known.\n", iface);
++    return E_NOTIMPL;
++}
++
++static const void *const d2d_factory_private_vtbl[D2D_PRIVATE_SLOTS] =
++{
++    d2d_factory_private_QueryInterface, d2d_factory_private_AddRef, d2d_factory_private_Release,
++    d2d_factory_private_not_known, d2d_factory_private_not_known, d2d_factory_private_not_known,
++    d2d_factory_private_method3,
++    [7 ... D2D_PRIVATE_SLOTS - 1] = d2d_factory_private_not_known,
++};
+ static HRESULT STDMETHODCALLTYPE d2d_factory_QueryInterface(ID2D1Factory7 *iface, REFIID iid, void **out)
+ {
+     struct d2d_factory *factory = impl_from_ID2D1Factory7(iface);
+@@ -123,6 +189,19 @@
+         *out = &factory->ID2D1Multithread_iface;
+         return S_OK;
+     }
++    else if (IsEqualGUID(iid, &IID_d2d_factory_private))
++    {
++        struct d2d_factory_private *object;
++
++        TRACE("the private interface.\n");
++        if (!(object = calloc(1, sizeof(*object)))) return E_OUTOFMEMORY;
++        object->vtbl = d2d_factory_private_vtbl;
++        object->refcount = 1;
++        object->factory = iface;
++        ID2D1Factory7_AddRef(iface);
++        *out = object;
++        return S_OK;
++    }
+ 
+     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+ 

@@ -7,6 +7,10 @@ usage: python tools/vm-shell.py [--iso FILE] [--append "kernel params"] [--after
 --put copies a local file into the VM (base64 over the console) before the commands.
 
 Each command's output is printed. The VM is stopped at the end unless --keep.
+--attach uses the VM a --keep run left: no boot, the console only, the VM
+stays. One VM, then a rebuilt DLL tried in seconds:
+    python tools/vm-shell.py --keep --disk tests.img "#wait 1"
+    python tools/vm-shell.py --attach --put x.dll:/tmp/x.dll "mount --bind ..." "#wait 20"
 """
 import argparse
 import os
@@ -24,6 +28,10 @@ parser.add_argument("--iso", default=os.path.join(ROOT, "out", "arctic-local.iso
 parser.add_argument("--append", default="")
 parser.add_argument("--after", type=int, default=60, help="seconds to let it boot first")
 parser.add_argument("--keep", action="store_true")
+parser.add_argument("--attach", action="store_true", help="the VM a --keep run left: its console, no boot")
+parser.add_argument("--timeout", type=float, default=6, help="seconds to read after each command")
+parser.add_argument("--port", type=int, default=int(os.environ.get("VM_SHELL_PORT", "4461")),
+                    help="the console's port (--attach after a chardev-change; VM_SHELL_PORT)")
 parser.add_argument("--memory", type=int, default=4096, help="MB of RAM")
 parser.add_argument("--put", action="append", default=[], help="LOCAL:REMOTE")
 parser.add_argument("--password", default="0000",
@@ -35,6 +43,7 @@ parser.add_argument("--sound", action="store_true", help="an HD Audio card that 
 parser.add_argument("commands", nargs="*")
 args = parser.parse_args()
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+PORT = args.port
 
 # kernel-irqchip=on as vm-test.py: with off, WinHvPlatform on KVM stops the VM
 # at once ("WHPX: Unexpected VP exit code 5", 2026-11-22)
@@ -66,16 +75,20 @@ if args.append:
                     "arctic/vmlinuz", "arctic/initrd.img"], check=True)
     cmd += ["-kernel", os.path.join(kdir, "vmlinuz"), "-initrd", os.path.join(kdir, "initrd.img"),
             "-append", "console=ttyS0,115200 loglevel=6 arctic.dev=1 " + args.append]
-vm = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
-                      stderr=open(os.path.join(ROOT, "out", "test-local", "qemu-shell.log"), "w"))
+vm = None
+if not args.attach:
+    vm = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                          stderr=open(os.path.join(ROOT, "out", "test-local", "qemu-shell.log"), "w"))
 for _ in range(50):
     try:
         sock = socket.create_connection(("127.0.0.1", PORT))
         break
     except OSError:
         time.sleep(0.2)
+else:
+    sys.exit("no VM console on port %d%s" % (PORT, " (is the --keep VM still running?)" if args.attach else ""))
 sock.settimeout(0.5)
-log = open(os.path.join(ROOT, "out", "test-local", "shell-serial.log"), "wb")
+log = open(os.path.join(ROOT, "out", "test-local", "shell-serial.log"), "ab" if args.attach else "wb")
 
 
 def read_for(seconds):
@@ -93,7 +106,10 @@ def read_for(seconds):
     return data.decode("utf-8", "replace")
 
 
-boot = read_for(args.after)
+boot = read_for(1 if args.attach else args.after)
+if args.attach:
+    sock.sendall(b"\n")
+    boot += read_for(1)
 # The development console asks for the Linux gate's password before it gives
 # the shell (docs/linux-gate.md, section 7); with the password off it asks
 # for Enter, which the same line answers.
@@ -120,6 +136,7 @@ for c in args.commands:
         continue
     sock.sendall(c.encode() + b"\n")
     print("### " + c)
-    print(read_for(6))
-if not args.keep:
+    print(read_for(args.timeout))
+if vm and not args.keep:
     vm.kill()
+sock.close()

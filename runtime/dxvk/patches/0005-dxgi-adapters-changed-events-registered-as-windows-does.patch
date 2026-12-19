@@ -1,0 +1,38 @@
+From: Project Arctic
+Subject: dxgi: adapters-changed events registered, as Windows does.
+
+WinUI 3's compositor (dwmcorei.dll of the Windows App SDK) registers an
+event for adapter changes when it starts; E_NOTIMPL went to its error log
+and the start of every WinUI 3 program went wrong from there. The cookie is
+given and the call succeeds; a running session's adapters do not change, so
+the event is not set.
+---
+--- a/src/dxgi/dxgi_factory.cpp	2026-11-30 03:02:56.263608959 +0100
++++ b/src/dxgi/dxgi_factory.cpp	2026-11-30 03:02:56.282892409 +0100
+@@ -509,15 +509,22 @@
+   HRESULT STDMETHODCALLTYPE DxgiFactory::RegisterAdaptersChangedEvent(
+           HANDLE                hEvent,
+           DWORD*                pdwCookie) {
+-    Logger::err("DxgiFactory: RegisterAdaptersChangedEvent: Stub");
+-    return E_NOTIMPL;
++    // Arctic: the adapters of a running session do not change, so the event
++    // is never set; WinUI 3's compositor (dwmcorei.dll) takes the call as
++    // Windows answers it, not as an error
++    static std::atomic<DWORD> s_cookie = { 0u };
++
++    if (!hEvent || !pdwCookie)
++      return E_INVALIDARG;
++
++    *pdwCookie = ++s_cookie;
++    return S_OK;
+   }
+ 
+ 
+   HRESULT STDMETHODCALLTYPE DxgiFactory::UnregisterAdaptersChangedEvent(
+           DWORD                 Cookie) {
+-    Logger::err("DxgiFactory: UnregisterAdaptersChangedEvent: Stub");
+-    return E_NOTIMPL;
++    return S_OK;
+   }
+ 
+ 

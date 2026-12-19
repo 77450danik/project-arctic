@@ -1,0 +1,50 @@
+From: Project Arctic
+Subject: kernelbase: where a fail fast stopped a program goes to the log.
+
+WinUI 3 and WIL stop a program with RaiseFailFastException, which reaches
+neither a debugger nor the unhandled exception filter: the log had one line
+with an address in a generic helper. It now gets the frames, as a crash does
+(report_crash), and the exception's parameters.
+---
+diff -ruN a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+--- a/dlls/kernelbase/debug.c	2026-11-29 22:20:10.626735600 +0100
++++ b/dlls/kernelbase/debug.c	2026-11-29 22:35:12.653712900 +0100
+@@ -340,6 +340,8 @@
+ __ASM_GLOBAL_IMPORT(RaiseException)
+ #endif
+ 
++static void report_crash( const EXCEPTION_POINTERS *ep );
++
+ /*******************************************************************
+  *           RaiseFailFastException  (kernelbase.@)
+  */
+@@ -372,6 +374,17 @@
+         record->ExceptionAddress = __builtin_return_address(0);
+     }
+ 
++    /* Arctic: where it stopped goes to the log, as for a crash (a fail fast
++     * reaches no debugger nor unhandled exception filter) */
++    {
++        EXCEPTION_POINTERS ep = { record, context };
++        DWORD i;
++
++        report_crash( &ep );
++        for (i = 0; i < record->NumberParameters && i < EXCEPTION_MAXIMUM_PARAMETERS; i++)
++            MESSAGE( "wine: crash:   parameter %lu %#Ix\n", i, record->ExceptionInformation[i] );
++    }
++
+     for (;;) NtRaiseException( record, context, FALSE );
+ }
+ 
+@@ -478,8 +491,10 @@
+     WCHAR path[MAX_PATH], *name;
+     HMODULE module;
+ 
++    /* a null address names the main module: no code is there */
++    if (addr < 0x10000) return FALSE;
+     if (!GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+-                             (const WCHAR *)addr, &module ))
++                             (const WCHAR *)addr, &module ) || addr < (ULONG_PTR)module)
+         return FALSE;
+     if (!GetModuleFileNameW( module, path, ARRAY_SIZE(path) )) wcscpy( path, L"?" );
+     name = wcsrchr( path, '\\' ) ? wcsrchr( path, '\\' ) + 1 : path;

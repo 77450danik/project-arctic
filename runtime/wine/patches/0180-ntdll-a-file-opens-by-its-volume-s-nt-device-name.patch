@@ -1,0 +1,95 @@
+From: Project Arctic
+Subject: ntdll: a file opens by its volume's NT device name.
+
+OpenCode showed no interface: "Failed to initialize OpenTUI render
+library: Failed to open library B:/~BUN/root/opentui-....dll: error code
+126". A program Bun compiles carries its native libraries inside and, to
+load one, writes it into %TEMP%: it opens the folder, asks
+GetFinalPathNameByHandleW( VOLUME_NAME_NT ) for its name
+(\Device\HarddiskVolume7\AI\portable\temp) and creates the file under
+that name with NtCreateFile. ntdll gave such names to the object manager,
+which has no files under a volume device: STATUS_BAD_DEVICE_TYPE, Bun
+fell back to its virtual B:\~BUN path and LoadLibrary failed.
+
+Names under \Device\HarddiskVolumeN\ and \Device\CdRomN\ now go through
+the drive letter whose \??\X: link points at that device. The volume
+itself (no path after the device) still goes to the object manager.
+---
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -4452,6 +4452,67 @@
+ }
+ 
+ /***********************************************************************
++ *           map_volume_device_name
++ *
++ * Arctic: a file named through its volume's NT device, as
++ * GetFinalPathNameByHandleW( VOLUME_NAME_NT ) gives it on Windows and here
++ * (\Device\HarddiskVolume7\dir\file), is opened through the drive letter
++ * whose link points at that device. Bun's compiled programs (OpenCode)
++ * write the libraries they carry into %TEMP% by such a name and load them
++ * from there.
++ */
++static void map_volume_device_name( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_name )
++{
++    static const WCHAR deviceW[] = {'\\','D','e','v','i','c','e','\\'};
++    static const WCHAR volumeW[] = {'H','a','r','d','d','i','s','k','V','o','l','u','m','e'};
++    static const WCHAR cdromW[] = {'C','d','R','o','m'};
++    const WCHAR *name = attr->ObjectName->Buffer, *dev;
++    ULONG len = attr->ObjectName->Length / sizeof(WCHAR), dev_len, rest;
++    WCHAR link_name[] = {'\\','?','?','\\','a',':',0}, target_buf[64];
++    UNICODE_STRING link_str, target;
++    OBJECT_ATTRIBUTES link_attr;
++    HANDLE handle;
++    WCHAR *buffer;
++    NTSTATUS status;
++
++    if (attr->RootDirectory || len <= ARRAY_SIZE(deviceW) || wcsnicmp( name, deviceW, ARRAY_SIZE(deviceW) )) return;
++    dev = name + ARRAY_SIZE(deviceW);
++    rest = len - ARRAY_SIZE(deviceW);
++    if (!(rest > ARRAY_SIZE(volumeW) && !wcsnicmp( dev, volumeW, ARRAY_SIZE(volumeW) )) &&
++        !(rest > ARRAY_SIZE(cdromW) && !wcsnicmp( dev, cdromW, ARRAY_SIZE(cdromW) )))
++        return;
++    for (dev_len = ARRAY_SIZE(deviceW); dev_len < len && name[dev_len] != '\\'; dev_len++) ;
++    if (dev_len == len) return;  /* the volume itself, not a file on it */
++
++    init_unicode_string( &link_str, link_name );
++    InitializeObjectAttributes( &link_attr, &link_str, OBJ_CASE_INSENSITIVE, 0, NULL );
++    for (WCHAR letter = 'a'; letter <= 'z'; letter++)
++    {
++        link_name[4] = letter;
++        if (NtOpenSymbolicLinkObject( &handle, SYMBOLIC_LINK_QUERY, &link_attr )) continue;
++        target.Buffer = target_buf;
++        target.Length = 0;
++        target.MaximumLength = sizeof(target_buf);
++        status = NtQuerySymbolicLinkObject( handle, &target, NULL );
++        NtClose( handle );
++        if (status || target.Length != dev_len * sizeof(WCHAR) || wcsnicmp( target.Buffer, name, dev_len )) continue;
++
++        if (!(buffer = malloc( (6 + len - dev_len + 1) * sizeof(WCHAR) ))) return;
++        memcpy( buffer, link_name, 6 * sizeof(WCHAR) );
++        memcpy( buffer + 6, name + dev_len, (len - dev_len) * sizeof(WCHAR) );
++        buffer[6 + len - dev_len] = 0;
++        free( nt_name->Buffer );
++        nt_name->Buffer = buffer;
++        nt_name->Length = (6 + len - dev_len) * sizeof(WCHAR);
++        nt_name->MaximumLength = nt_name->Length + sizeof(WCHAR);
++        TRACE( "%s -> %s\n", debugstr_us(attr->ObjectName), debugstr_us(nt_name) );
++        attr->ObjectName = nt_name;
++        return;
++    }
++}
++
++
++/***********************************************************************
+  *           get_nt_and_unix_names
+  *
+  * Get the true NT name (potentially after wow64 redirection) and the
+@@ -4495,6 +4556,7 @@
+     }
+     else
+     {
++        map_volume_device_name( attr, nt_name );
+ #ifndef _WIN64
+         get_redirect( attr, nt_name );
+ #endif

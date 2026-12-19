@@ -935,7 +935,10 @@ static int object_sync_add_queue( struct object *obj, struct nt_wait_queue_entry
     struct object *sync = get_obj_sync( obj );
     int ret = 0;
 
-    if (sync->ops->add_queue) ret = sync->ops->add_queue( sync, entry );
+    /* an object is waited for only with both: a type that queues waiters but
+     * cannot say it is signaled would be called through NULL in check_wait,
+     * an oops with ntos's locks held */
+    if (sync->ops->add_queue && sync->ops->signaled) ret = sync->ops->add_queue( sync, entry );
     else set_error( STATUS_OBJECT_TYPE_MISMATCH );
     release_object( sync );
     return ret;
@@ -944,7 +947,7 @@ static int object_sync_add_queue( struct object *obj, struct nt_wait_queue_entry
 static int object_sync_signaled( struct object *obj, struct nt_wait_queue_entry *entry )
 {
     struct object *sync = get_obj_sync( obj );
-    int ret = sync->ops->signaled( sync, entry );
+    int ret = sync->ops->signaled ? sync->ops->signaled( sync, entry ) : 0;
     release_object( sync );
     return ret;
 }

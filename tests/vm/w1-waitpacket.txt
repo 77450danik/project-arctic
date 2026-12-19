@@ -1,0 +1,12 @@
+# 2026-11-29: an ALPC port waited for (G HUB's tray, CoreMessaging, through a
+# wait completion packet) oopsed ntos with its locks held, and the machine hung.
+# The test disk (tests/tools/waitpacket.c) is D:; it writes D:\waitpacket.txt
+# and D:\NTDONE.TXT (vm-test.py --until-off).
+sleep 10
+shot w1-desktop
+key win-r
+sleep 2
+type D:\run.cmd
+key ret
+sleep 25
+shot w1-after

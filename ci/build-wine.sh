@@ -74,22 +74,30 @@ rsync -rlc --delete --exclude=.git --exclude=autom4te.cache "$WORK/stage/" "$WOR
 
 cd "$WORK/build"
 source "$ROOT/ci/ccache-env.sh"
-if [ ! -f Makefile ]; then
+# OpenGL through EGL on dwm's Wayland (dmabuf): programs that draw with
+# OpenGL (Blender, QEMU's SDL window) found no pixel format without it
+config=(
+    --prefix=/usr --libdir=/usr/lib
+    --enable-archs=i386,x86_64
+    --with-alsa --with-freetype --with-gnutls --with-udev --with-usb
+    --with-vulkan --with-wayland --with-opengl
+    --without-x --without-fontconfig --without-dbus
+    --without-cups --without-pulse --without-oss --without-sdl
+    --without-gphoto --without-sane --without-v4l2 --without-pcap
+    --without-netapi --without-gssapi --without-krb5 --without-capi
+    --without-opencl --without-pcsclite --without-gstreamer --without-ffmpeg
+)
+# configured again when the options change: ccache, falling back to the
+# preprocessed source, still has what the new config.h does not touch
+if [ ! -f Makefile ] || [ "$(cat .configure-args 2>/dev/null)" != "${config[*]}" ]; then
     cc=() # ccache when available: fast rebuilds after a reconfigure
     if command -v ccache >/dev/null; then
         cc=(CC="ccache gcc" x86_64_CC="ccache x86_64-w64-mingw32-gcc" i386_CC="ccache i686-w64-mingw32-gcc")
     fi
-    ../src/configure \
-        --prefix=/usr --libdir=/usr/lib \
-        --enable-archs=i386,x86_64 \
-        --with-alsa --with-freetype --with-gnutls --with-udev --with-usb \
-        --with-vulkan --with-wayland \
-        --without-x --without-opengl --without-fontconfig --without-dbus \
-        --without-cups --without-pulse --without-oss --without-sdl \
-        --without-gphoto --without-sane --without-v4l2 --without-pcap \
-        --without-netapi --without-gssapi --without-krb5 --without-capi \
-        --without-opencl --without-pcsclite --without-gstreamer --without-ffmpeg \
+    ../src/configure "${config[@]}" \
         CFLAGS="-O2 -pipe" CROSSCFLAGS="-O2 -pipe" "${cc[@]}"
+    grep -q "^#define SONAME_LIBEGL" include/config.h || { echo "build-wine: configure found no EGL" >&2; exit 1; }
+    echo "${config[*]}" > .configure-args
 fi
 
 make -j"$(nproc)"
@@ -100,13 +108,17 @@ make install-lib DESTDIR="$OUT"
 cp include/config.h "$OUT/build-config.h"
 
 # NT's names (ci/wine-names.pl): the build keeps Wine's layout, the system
-# gets ntexec, ntloader, /usr/lib/nt, /usr/share/nt and nt.inf
+# gets ntloader, /usr/lib/nt, /usr/share/nt and nt.inf
 (
     cd "$OUT/usr"
     mv lib/wine lib/nt
     mv share/wine share/nt
     mv share/nt/wine.inf share/nt/nt.inf
-    mv bin/wineserver bin/ntexec
+    # NT's executive is ntos, in the kernel (docs/ntos.md): wineserver is not
+    # Arctic's. The build still needs it: ci/build-rootfs.sh makes C: on a
+    # kernel without ntos. Beside widl, so it stays out of host.sqfs
+    mkdir -p "$OUT/build-tools"
+    mv bin/wineserver "$OUT/build-tools/ntexec"
     mv bin/wine bin/ntloader
     for unix in lib/nt/*-unix; do
         mv "$unix/wine" "$unix/ntloader"
@@ -121,7 +133,7 @@ cp include/config.h "$OUT/build-config.h"
 )
 
 find "$OUT/usr/lib/nt" -name '*.so' -exec strip --strip-unneeded {} +
-find "$OUT/usr/bin" -type f -exec sh -c 'file -b "$1" | grep -q ELF && strip --strip-unneeded "$1"' _ {} \;
+find "$OUT/usr/bin" "$OUT/build-tools/ntexec" -type f -exec sh -c 'file -b "$1" | grep -q ELF && strip --strip-unneeded "$1"' _ {} \;
 rm -rf "$OUT/usr/share/man" "$OUT/usr/share/applications"
 # what is still named after Wine (wineps and winealsa keep it on purpose: ci/wine-names.pl)
 (cd "$OUT/usr" && find . -iname '*wine*' ! -name 'wineps*' ! -name 'winealsa*' | sed 's/^/still named wine: /')

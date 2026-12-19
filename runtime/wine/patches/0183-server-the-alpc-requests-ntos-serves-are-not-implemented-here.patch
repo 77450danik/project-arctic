@@ -1,0 +1,40 @@
+server: the ALPC requests ntos serves are not implemented here
+
+Arctic's executive is ntos, in the kernel, and no wineserver is in the image.
+The build still needs one: C: is made on a build machine (CI) whose kernel has
+no ntos. It links only with a handler for each request of the protocol.
+
+--- a/server/alpc.c
++++ b/server/alpc.c
+@@ -141,3 +141,31 @@
+ 
+     if (params.root) release_object( params.root );
+ }
++
++/* Arctic: connections and messages are ntos's (kernel/drivers/ntos/lpc). This
++ * server only makes the image's C: on the build machine, where nothing
++ * connects to an ALPC port. */
++DECL_HANDLER(alpc_connect_port)
++{
++    set_error( STATUS_NOT_IMPLEMENTED );
++}
++
++DECL_HANDLER(alpc_accept_connect)
++{
++    set_error( STATUS_NOT_IMPLEMENTED );
++}
++
++DECL_HANDLER(alpc_send_message)
++{
++    set_error( STATUS_NOT_IMPLEMENTED );
++}
++
++DECL_HANDLER(alpc_receive_message)
++{
++    set_error( STATUS_NOT_IMPLEMENTED );
++}
++
++DECL_HANDLER(alpc_disconnect_port)
++{
++    set_error( STATUS_NOT_IMPLEMENTED );
++}

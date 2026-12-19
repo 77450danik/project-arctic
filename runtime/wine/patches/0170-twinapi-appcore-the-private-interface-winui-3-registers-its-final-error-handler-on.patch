@@ -1,0 +1,185 @@
+From: Project Arctic
+Subject: twinapi.appcore: the private interface WinUI 3 registers its final error handler on.
+
+G HUB's tray (WinUI 3) left at its start with exit code 3: the Windows App
+SDK's FrameworkUdk (FinalUnhandledErrorDetected_RegisterHandler) asks
+CoreApplication's statics for a private interface,
+{17b0e613-942a-422d-904c-f90dc71a7dae}, and its E_NOINTERFACE became a
+winrt::hresult_no_interface nobody caught. The interface answers with the
+handler kept (add, slot 11) and dropped (remove, slot 12); the five methods
+before them are not known and not used.
+---
+diff -ruN a/dlls/twinapi.appcore/core_application.c b/dlls/twinapi.appcore/core_application.c
+--- a/dlls/twinapi.appcore/core_application.c	2026-11-29 21:38:50.054798100 +0100
++++ b/dlls/twinapi.appcore/core_application.c	2026-11-29 21:39:20.133797400 +0100
+@@ -21,9 +21,32 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(twinapi);
+ 
++/* Arctic: the statics' private interface that the Windows App SDK's
++ * FrameworkUdk (FinalUnhandledErrorDetected_RegisterHandler) asks for when
++ * WinUI 3 starts: without it every WinUI 3 program (G HUB's tray) stops at
++ * once. Its handlers are kept; slots 6-10 are not used by it. */
++static const GUID IID_ICoreApplicationFinalUnhandledError =
++    { 0x17b0e613, 0x942a, 0x422d, { 0x90, 0x4c, 0xf9, 0x0d, 0xc7, 0x1a, 0x7d, 0xae } };
++
++struct final_error_vtbl
++{
++    HRESULT (WINAPI *QueryInterface)( void *iface, REFIID iid, void **out );
++    ULONG (WINAPI *AddRef)( void *iface );
++    ULONG (WINAPI *Release)( void *iface );
++    HRESULT (WINAPI *GetIids)( void *iface, ULONG *count, IID **iids );
++    HRESULT (WINAPI *GetRuntimeClassName)( void *iface, HSTRING *name );
++    HRESULT (WINAPI *GetTrustLevel)( void *iface, TrustLevel *level );
++    HRESULT (WINAPI *unused[5])( void *iface );
++    HRESULT (WINAPI *add_FinalUnhandledErrorDetected)( void *iface, IUnknown *handler, EventRegistrationToken *token );
++    HRESULT (WINAPI *remove_FinalUnhandledErrorDetected)( void *iface, EventRegistrationToken token );
++};
++
++#define MAX_FINAL_ERROR_HANDLERS 16
++
+ struct factory
+ {
+     IActivationFactory IActivationFactory_iface;
++    const struct final_error_vtbl *final_error_vtbl;
+     LONG ref;
+ };
+ 
+@@ -32,6 +55,116 @@
+     return CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
+ }
+ 
++static inline struct factory *impl_from_final_error( void *iface )
++{
++    return CONTAINING_RECORD( iface, struct factory, final_error_vtbl );
++}
++
++static CRITICAL_SECTION final_error_cs;
++static CRITICAL_SECTION_DEBUG final_error_cs_debug =
++{
++    0, 0, &final_error_cs,
++    { &final_error_cs_debug.ProcessLocksList, &final_error_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": final_error_cs") }
++};
++static CRITICAL_SECTION final_error_cs = { &final_error_cs_debug, -1, 0, 0, 0, 0 };
++static struct { INT64 token; IUnknown *handler; } final_error_handlers[MAX_FINAL_ERROR_HANDLERS];
++static INT64 final_error_next_token = 1;
++
++static HRESULT WINAPI final_error_QueryInterface( void *iface, REFIID iid, void **out )
++{
++    return IActivationFactory_QueryInterface( &impl_from_final_error( iface )->IActivationFactory_iface, iid, out );
++}
++
++static ULONG WINAPI final_error_AddRef( void *iface )
++{
++    return IActivationFactory_AddRef( &impl_from_final_error( iface )->IActivationFactory_iface );
++}
++
++static ULONG WINAPI final_error_Release( void *iface )
++{
++    return IActivationFactory_Release( &impl_from_final_error( iface )->IActivationFactory_iface );
++}
++
++static HRESULT WINAPI final_error_GetIids( void *iface, ULONG *count, IID **iids )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI final_error_GetRuntimeClassName( void *iface, HSTRING *name )
++{
++    return WindowsCreateString( L"Windows.ApplicationModel.Core.CoreApplication",
++                                wcslen( L"Windows.ApplicationModel.Core.CoreApplication" ), name );
++}
++
++static HRESULT WINAPI final_error_GetTrustLevel( void *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI final_error_unused( void *iface )
++{
++    FIXME( "iface %p: a method of the private interface not known\n", iface );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI final_error_add( void *iface, IUnknown *handler, EventRegistrationToken *token )
++{
++    HRESULT hr = E_OUTOFMEMORY;
++    unsigned int i;
++
++    TRACE( "iface %p, handler %p, token %p\n", iface, handler, token );
++    if (!handler || !token) return E_INVALIDARG;
++
++    EnterCriticalSection( &final_error_cs );
++    for (i = 0; i < MAX_FINAL_ERROR_HANDLERS; i++)
++    {
++        if (final_error_handlers[i].handler) continue;
++        IUnknown_AddRef( handler );
++        final_error_handlers[i].handler = handler;
++        final_error_handlers[i].token = final_error_next_token++;
++        token->value = final_error_handlers[i].token;
++        hr = S_OK;
++        break;
++    }
++    LeaveCriticalSection( &final_error_cs );
++    return hr;
++}
++
++static HRESULT WINAPI final_error_remove( void *iface, EventRegistrationToken token )
++{
++    IUnknown *handler = NULL;
++    unsigned int i;
++
++    TRACE( "iface %p, token %#I64x\n", iface, token.value );
++
++    EnterCriticalSection( &final_error_cs );
++    for (i = 0; i < MAX_FINAL_ERROR_HANDLERS; i++)
++    {
++        if (!final_error_handlers[i].handler || final_error_handlers[i].token != token.value) continue;
++        handler = final_error_handlers[i].handler;
++        final_error_handlers[i].handler = NULL;
++        break;
++    }
++    LeaveCriticalSection( &final_error_cs );
++    if (handler) IUnknown_Release( handler );
++    return S_OK;
++}
++
++static const struct final_error_vtbl final_error_vtbl =
++{
++    final_error_QueryInterface,
++    final_error_AddRef,
++    final_error_Release,
++    final_error_GetIids,
++    final_error_GetRuntimeClassName,
++    final_error_GetTrustLevel,
++    { final_error_unused, final_error_unused, final_error_unused, final_error_unused, final_error_unused },
++    final_error_add,
++    final_error_remove,
++};
++
+ static HRESULT WINAPI activation_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
+ {
+     struct factory *impl = impl_from_IActivationFactory( iface );
+@@ -47,6 +180,12 @@
+         *out = &impl->IActivationFactory_iface;
+         return S_OK;
+     }
++    if (IsEqualGUID( iid, &IID_ICoreApplicationFinalUnhandledError ))
++    {
++        IActivationFactory_AddRef( &impl->IActivationFactory_iface );
++        *out = &impl->final_error_vtbl;
++        return S_OK;
++    }
+ 
+     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+     *out = NULL;
+@@ -109,6 +248,7 @@
+ static struct factory factory =
+ {
+     {&activation_factory_vtbl},
++    &final_error_vtbl,
+     1,
+ };
+ 

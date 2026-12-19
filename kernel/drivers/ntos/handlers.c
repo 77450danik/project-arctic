@@ -218,6 +218,11 @@ DECL_HANDLER(d3dkmt_object_open_name);
 DECL_HANDLER(d3dkmt_mutex_acquire);
 DECL_HANDLER(d3dkmt_mutex_release);
 DECL_HANDLER(alpc_create_port);
+DECL_HANDLER(alpc_connect_port);
+DECL_HANDLER(alpc_accept_connect);
+DECL_HANDLER(alpc_send_message);
+DECL_HANDLER(alpc_receive_message);
+DECL_HANDLER(alpc_disconnect_port);
 DECL_HANDLER(register_fastcall);
 DECL_HANDLER(get_desktop_id);
 
@@ -437,6 +442,11 @@ static void w_d3dkmt_object_open_name( const void *req, void *reply ) { req_d3dk
 static void w_d3dkmt_mutex_acquire( const void *req, void *reply ) { req_d3dkmt_mutex_acquire( req, reply ); }
 static void w_d3dkmt_mutex_release( const void *req, void *reply ) { req_d3dkmt_mutex_release( req, reply ); }
 static void w_alpc_create_port( const void *req, void *reply ) { req_alpc_create_port( req, reply ); }
+static void w_alpc_connect_port( const void *req, void *reply ) { req_alpc_connect_port( req, reply ); }
+static void w_alpc_accept_connect( const void *req, void *reply ) { req_alpc_accept_connect( req, reply ); }
+static void w_alpc_send_message( const void *req, void *reply ) { req_alpc_send_message( req, reply ); }
+static void w_alpc_receive_message( const void *req, void *reply ) { req_alpc_receive_message( req, reply ); }
+static void w_alpc_disconnect_port( const void *req, void *reply ) { req_alpc_disconnect_port( req, reply ); }
 static void w_register_fastcall( const void *req, void *reply ) { req_register_fastcall( req, reply ); }
 static void w_get_desktop_id( const void *req, void *reply ) { req_get_desktop_id( req, reply ); }
 
@@ -758,6 +768,11 @@ const ntos_handler ntos_handlers[REQ_NB_REQUESTS] =
     w_d3dkmt_mutex_acquire,
     w_d3dkmt_mutex_release,
     w_alpc_create_port,
+    w_alpc_connect_port,
+    w_alpc_accept_connect,
+    w_alpc_send_message,
+    w_alpc_receive_message,
+    w_alpc_disconnect_port,
     w_register_fastcall,
     w_get_desktop_id,
 };

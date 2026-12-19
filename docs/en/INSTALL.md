@@ -33,7 +33,6 @@ Useful flags:
 - `--usb` — test `out/arctic-usb.img` with a persistent QCOW2 overlay (`out/test-local/stick.qcow2`).
 - `--sound` — attach HD Audio and USB audio outputs.
 - `--monitors 2` — test multi-monitor `virtio-gpu` setups.
-- `--append "arctic.win32k=0"` — fall back from in-kernel `win32k` to `wineserver` for A/B comparison.
 
 ---
 
@@ -42,3 +41,4 @@ Useful flags:
 Arctic supports installation onto a dedicated GPT NTFS partition (`C:`) on an internal SSD alongside Windows 10/11, sharing the Windows EFI System Partition (`\EFI\Arctic\shimx64.efi`):
 - Partitioning and install scripts live in `tools/windows/install-1-partition.ps1`, `tools/wsl/make-install-set.sh`, and `tools/windows/install-2-write.ps1`.
 - In internal-disk mode (`ARCTIC_C=disk`), Arctic writes directly to NTFS without USB lazy-flush caching, enables a standard `C:\pagefile.sys`, and hides only the Arctic `C:` partition while leaving existing Windows/Data partitions mounted with drive letters.
+

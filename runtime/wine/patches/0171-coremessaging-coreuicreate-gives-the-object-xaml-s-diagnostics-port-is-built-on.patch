@@ -1,0 +1,155 @@
+From: Project Arctic
+Subject: coremessaging: CoreUICreate gives the object XAML's diagnostics port is built on.
+
+G HUB's tray (WinUI 3) crashed with EXCEPTION_WINE_STUB: the Windows App
+SDK's FrameworkUdk imports CoreUICreate and its lifted
+VisualDiagnosticsPort_Register builds XAML's diagnostics port on CoreUI;
+WinUI 3 stops (fail fast) when that fails. The object makes the port and
+its endpoint, publishes it under its name and keeps its handler; nobody
+connects, so the handler is never called. Methods not known answer
+E_NOTIMPL.
+---
+diff -ruN a/dlls/coremessaging/coremessaging.spec b/dlls/coremessaging/coremessaging.spec
+--- a/dlls/coremessaging/coremessaging.spec	2026-11-29 21:59:11.045767300 +0100
++++ b/dlls/coremessaging/coremessaging.spec	2026-11-30 03:15:44.079288700 +0100
+@@ -8,7 +8,7 @@
+ @ stub CoreUICallSendVaList
+ @ stub CoreUIConfigureTestHost
+ @ stub CoreUIConfigureUserIntegration
+-@ stub CoreUICreate
++@ stdcall CoreUICreate(ptr)
+ @ stub CoreUICreateAnonymousStream
+ @ stub CoreUICreateEx
+ @ stub CoreUIInitializeTestService
+diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
+--- a/dlls/coremessaging/main.c	2026-11-29 21:59:11.043767300 +0100
++++ b/dlls/coremessaging/main.c	2026-11-30 03:15:44.079288700 +0100
+@@ -285,3 +285,127 @@
+     TRACE( "created IDispatcherQueueController %p.\n", *queue_controller );
+     return S_OK;
+ }
++
++
++/* Arctic: CoreUI's object, as the Windows App SDK's FrameworkUdk builds
++ * XAML's diagnostics port on it (its lifted VisualDiagnosticsPort_Register):
++ * WinUI 3 stops, fail fast, when that fails. The port is made and published
++ * under its name; nobody connects to it, so its handler is kept and never
++ * called. The interfaces are CoreUI's own, undocumented; what is known of
++ * them is what FrameworkUdk calls: */
++static const GUID IID_ICoreUIRoot     = {0x4b2edab9,0x129b,0x4733,{0xbe,0x15,0x35,0x68,0x53,0xd5,0x5a,0xce}};
++static const GUID IID_ICoreUIEndpoint = {0xfcd9d50d,0x0902,0x4a2d,{0xac,0x94,0xb9,0x5c,0x33,0x16,0xf6,0xa0}};
++static const GUID IID_ICoreUIPort     = {0x37a94c05,0x1aa6,0x4cea,{0x90,0x49,0x08,0x3b,0xba,0x05,0x5c,0xec}};
++
++#define COREUI_SLOTS 24
++
++struct coreui_object
++{
++    const void *const *vtbl;
++    LONG ref;
++};
++
++static void *coreui_object_new(void);
++
++static HRESULT WINAPI coreui_QueryInterface( void *iface, REFIID iid, void **out )
++{
++    struct coreui_object *object = iface;
++
++    TRACE( "%p, %s, %p\n", iface, debugstr_guid( iid ), out );
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_ICoreUIRoot ) ||
++        IsEqualGUID( iid, &IID_ICoreUIEndpoint ) || IsEqualGUID( iid, &IID_ICoreUIPort ))
++    {
++        InterlockedIncrement( &object->ref );
++        *out = object;
++        return S_OK;
++    }
++    FIXME( "%p: %s not known\n", iface, debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI coreui_AddRef( void *iface )
++{
++    struct coreui_object *object = iface;
++    return InterlockedIncrement( &object->ref );
++}
++
++static ULONG WINAPI coreui_Release( void *iface )
++{
++    struct coreui_object *object = iface;
++    ULONG ref = InterlockedDecrement( &object->ref );
++    if (!ref) free( object );
++    return ref;
++}
++
++/* (out): the port's object */
++static HRESULT WINAPI coreui_CreatePort( void *iface, void **out )
++{
++    TRACE( "%p, %p\n", iface, out );
++    if (!out) return E_POINTER;
++    return (*out = coreui_object_new()) ? S_OK : E_OUTOFMEMORY;
++}
++
++/* (name, ?, flags): the port published under a name */
++static HRESULT WINAPI coreui_Publish( void *iface, const WCHAR *name, void *reserved, ULONG_PTR flags )
++{
++    TRACE( "%p, %s, %p, %#Ix\n", iface, debugstr_w( name ), reserved, flags );
++    return S_OK;
++}
++
++/* (description, out): an endpoint */
++static HRESULT WINAPI coreui_CreateEndpoint( void *iface, const void *desc, void **out )
++{
++    TRACE( "%p, %p, %p\n", iface, desc, out );
++    if (!out) return E_POINTER;
++    return (*out = coreui_object_new()) ? S_OK : E_OUTOFMEMORY;
++}
++
++/* (callback, context, endpoint): what comes to the endpoint goes to it */
++static HRESULT WINAPI coreui_SetHandler( void *iface, void *callback, void *context, void *endpoint )
++{
++    TRACE( "%p, %p, %p, %p\n", iface, callback, context, endpoint );
++    return S_OK;
++}
++
++static HRESULT WINAPI coreui_not_known( void *iface )
++{
++    static LONG once;
++    if (!InterlockedExchange( &once, 1 )) FIXME( "%p: a method of CoreUI not known\n", iface );
++    return E_NOTIMPL;
++}
++
++static const void *const coreui_vtbl[COREUI_SLOTS] =
++{
++    coreui_QueryInterface, coreui_AddRef, coreui_Release,
++    coreui_CreatePort,       /* 3 */
++    coreui_not_known,        /* 4 */
++    coreui_Publish,          /* 5 */
++    coreui_not_known, coreui_not_known,
++    coreui_CreateEndpoint,   /* 8 */
++    coreui_not_known, coreui_not_known, coreui_not_known,
++    coreui_SetHandler,       /* 12 */
++    coreui_not_known, coreui_not_known, coreui_not_known, coreui_not_known, coreui_not_known,
++    coreui_not_known, coreui_not_known, coreui_not_known, coreui_not_known, coreui_not_known,
++    coreui_not_known,
++};
++
++static void *coreui_object_new(void)
++{
++    struct coreui_object *object;
++
++    if (!(object = calloc( 1, sizeof(*object) ))) return NULL;
++    object->vtbl = coreui_vtbl;
++    object->ref = 1;
++    return object;
++}
++
++/***********************************************************************
++ *      CoreUICreate (coremessaging.@)
++ */
++HRESULT WINAPI CoreUICreate( IUnknown **object )
++{
++    TRACE( "%p\n", object );
++    if (!object) return E_POINTER;
++    return (*object = coreui_object_new()) ? S_OK : E_OUTOFMEMORY;
++}
+\ No newline at end of file

@@ -1,0 +1,21 @@
+From: Project Arctic
+Subject: ntdll: NTDEBUG reaches the programs a program starts.
+
+ci/wine-names.pl renamed the variable ntdll reads to NTDEBUG, but not the
+character array spawn_process looks for in the new process's Windows
+environment: it still searched for "WINEDEBUG=", so neither name turned
+on a debug channel in a program started from a shell, a script or a
+service. It looks for "NTDEBUG=" now and puts that in the Unix
+environment of the new process, where ntdll's debug.c reads it.
+---
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -320,7 +320,7 @@
+
+     while (*ptr)
+     {
+-        static const WCHAR WINEDEBUG[] = {'W','I','N','E','D','E','B','U','G','=',0};
++        static const WCHAR WINEDEBUG[] = {'N','T','D','E','B','U','G','=',0};
+         if (!*winedebug && !wcsncmp( ptr, WINEDEBUG, ARRAY_SIZE( WINEDEBUG ) - 1 ))
+         {
+             DWORD len = wcslen(ptr) * 3 + 1;

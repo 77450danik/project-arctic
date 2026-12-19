@@ -1,0 +1,487 @@
+From: Project Arctic
+Subject: ntdll: ALPC connections and messages, served by ntos.
+
+G HUB's tray (WinUI 3) stopped at its start (fail fast 0xc0000602) and the
+mouse's lighting with it: CoreMessaging builds its message loop on ALPC, and
+only NtAlpcCreatePort was there. Every WinUI 3 and Windows App SDK program
+needs it.
+
+- protocol: alpc_connect_port, alpc_accept_connect, alpc_send_message,
+  alpc_receive_message and alpc_disconnect_port, served by ntos
+  (kernel/drivers/ntos/lpc/alpc.c); there is no wineserver to serve them.
+- ntdll: NtAlpcConnectPort waits for the server's answer (accepted, refused
+  or the timeout); NtAlpcAcceptConnectPort; NtAlpcSendWaitReceivePort sends,
+  answers a request by its id, waits for a synchronous request's reply or the
+  next message (a timeout of 0 does not wait), and fills the context
+  attribute of what it received; NtAlpcDisconnectPort. NtAlpcQueryInformation
+  gives the basic information; NtAlpcImpersonateClientOfPort gives the
+  thread a copy of the token of the client's process (CoreMessaging opens it).
+---
+diff -ruN a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
+--- a/dlls/ntdll/alpc.c	2026-11-29 19:48:28.430965000 +0100
++++ b/dlls/ntdll/alpc.c	2026-11-29 19:56:58.189952100 +0100
+@@ -19,6 +19,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include <string.h>
+ #include <windef.h>
+ #include <winternl.h>
+ #include <ntstatus.h>
+@@ -96,3 +97,25 @@
+     return STATUS_SUCCESS;
+ 
+ }
++
++/***********************************************************************
++ *             NtAlpcQueryInformation  (NTDLL.@)
++ *
++ * Arctic: WinUI 3's CoreMessaging imports it. The basic information of a
++ * port: no flags, no sequence, no context of its own; the others are not
++ * kept.
++ */
++NTSTATUS WINAPI NtAlpcQueryInformation( HANDLE port, ULONG info_class, void *info, ULONG len, ULONG *ret_len )
++{
++    TRACE( "%p, %lu, %p, %lu, %p.\n", port, info_class, info, len, ret_len );
++
++    if (info_class == 0 /* AlpcBasicInformation */)
++    {
++        if (ret_len) *ret_len = sizeof(ALPC_BASIC_INFORMATION);
++        if (len < sizeof(ALPC_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
++        memset( info, 0, sizeof(ALPC_BASIC_INFORMATION) );
++        return STATUS_SUCCESS;
++    }
++    FIXME( "class %lu not supported\n", info_class );
++    return STATUS_INVALID_INFO_CLASS;
++}
+diff -ruN a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+--- a/dlls/ntdll/ntdll.spec	2026-11-29 19:48:28.431965000 +0100
++++ b/dlls/ntdll/ntdll.spec	2026-11-29 19:56:51.088952300 +0100
+@@ -160,6 +160,7 @@
+ @ stdcall -syscall NtAlpcCreatePort(ptr ptr ptr)
+ @ stdcall -syscall NtAlpcDisconnectPort(ptr long)
+ @ stdcall -syscall NtAlpcImpersonateClientOfPort(ptr ptr ptr)
++@ stdcall NtAlpcQueryInformation(long long ptr long ptr)
+ @ stdcall -syscall NtAlpcSendWaitReceivePort(ptr long ptr ptr ptr ptr ptr ptr)
+ @ stub -syscall=0x004c NtApphelpCacheControl
+ @ stdcall -syscall NtAreMappedFilesTheSame(ptr ptr)
+@@ -1243,6 +1244,7 @@
+ @ stdcall -private ZwAlpcCreatePort(ptr ptr ptr) NtAlpcCreatePort
+ @ stdcall -private ZwAlpcDisconnectPort(ptr long) NtAlpcDisconnectPort
+ @ stdcall -private ZwAlpcImpersonateClientOfPort(ptr ptr ptr) NtAlpcImpersonateClientOfPort
++@ stdcall -private ZwAlpcQueryInformation(long long ptr long ptr) NtAlpcQueryInformation
+ @ stdcall -private ZwAlpcSendWaitReceivePort(ptr long ptr ptr ptr ptr ptr ptr) NtAlpcSendWaitReceivePort
+ @ stdcall -private ZwApphelpCacheControl() NtApphelpCacheControl
+ @ stdcall -private ZwAreMappedFilesTheSame(ptr ptr) NtAreMappedFilesTheSame
+diff -ruN a/dlls/ntdll/unix/alpc.c b/dlls/ntdll/unix/alpc.c
+--- a/dlls/ntdll/unix/alpc.c	2026-11-29 19:48:28.429965000 +0100
++++ b/dlls/ntdll/unix/alpc.c	2026-11-29 20:58:36.999858900 +0100
+@@ -29,15 +29,123 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(alpc);
+ 
++/* Arctic: connections and messages, served by ntos (kernel/drivers/ntos/lpc/
++ * alpc.c), as WinUI 3's CoreMessaging uses them: a message is its header
++ * (ALPC_PORT_MESSAGE) and its data; the kernel keeps the data, the header is
++ * made again here. The context attribute of a message received is filled. */
++
++#define LPC_REPLY              2
++#define ALPC_CONNECTION_REPLY  0x7fff   /* ntos's: a connection accepted or refused */
++#define ALPC_MAX_DATA          (0xffff - sizeof(ALPC_PORT_MESSAGE))
++
++struct alpc_received
++{
++    unsigned int type, msg_id, callback_id, status;
++    process_id_t pid;
++    thread_id_t  tid;
++    client_ptr_t context;
++};
++
++static const void *alpc_msg_data( const ALPC_PORT_MESSAGE *msg, data_size_t *size )
++{
++    *size = msg ? min( msg->DataLength, ALPC_MAX_DATA ) : 0;
++    return msg ? (const void *)(msg + 1) : NULL;
++}
++
++/* the next message, or the reply to a request, into a message buffer of
++ * buffer_size bytes, its header filled; STATUS_PENDING when there is none */
++static NTSTATUS alpc_receive( HANDLE port, unsigned int reply_to, ALPC_PORT_MESSAGE *msg, SIZE_T buffer_size,
++                              SIZE_T *needed, struct alpc_received *info )
++{
++    data_size_t capacity = buffer_size > sizeof(*msg) ? min( buffer_size - sizeof(*msg), ALPC_MAX_DATA ) : 0;
++    data_size_t total = 0;
++    NTSTATUS status;
++
++    SERVER_START_REQ( alpc_receive_message )
++    {
++        req->port = wine_server_obj_handle( port );
++        req->reply_to = reply_to;
++        if (msg && capacity) wine_server_set_reply( req, msg + 1, capacity );
++        status = wine_server_call( req );
++        info->type        = reply->type;
++        info->msg_id      = reply->msg_id;
++        info->callback_id = reply->callback_id;
++        info->status      = reply->status;
++        info->pid         = reply->pid;
++        info->tid         = reply->tid;
++        info->context     = reply->context;
++        total             = reply->total;
++    }
++    SERVER_END_REQ;
++
++    if (needed) *needed = sizeof(*msg) + total;
++    if (status || !msg) return status;
++    memset( msg, 0, sizeof(*msg) );
++    msg->DataLength  = total;
++    msg->TotalLength = sizeof(*msg) + total;
++    msg->Type        = info->type;
++    msg->ClientId.UniqueProcess = ULongToHandle( info->pid );
++    msg->ClientId.UniqueThread  = ULongToHandle( info->tid );
++    msg->MessageId   = info->msg_id;
++    msg->CallbackId  = info->callback_id;
++    return STATUS_SUCCESS;
++}
++
++/* the context attribute of a message received, where the caller asked for it
++ * (the attributes are laid out after the header by their bits, high first) */
++static void alpc_fill_context( ALPC_MESSAGE_ATTRIBUTES *attrs, const struct alpc_received *info )
++{
++    ALPC_CONTEXT_ATTR *ctx;
++    SIZE_T offset = sizeof(*attrs);
++
++    if (!attrs || !(attrs->AllocatedAttributes & ALPC_MESSAGE_CONTEXT_ATTRIBUTE)) return;
++    if (attrs->AllocatedAttributes & ALPC_MESSAGE_SECURITY_ATTRIBUTE) offset += sizeof(ALPC_SECURITY_ATTR);
++    if (attrs->AllocatedAttributes & ALPC_MESSAGE_VIEW_ATTRIBUTE) offset += sizeof(ALPC_VIEW_ATTR);
++    ctx = (ALPC_CONTEXT_ATTR *)((char *)attrs + offset);
++    ctx->PortContext    = wine_server_get_ptr( info->context );
++    ctx->MessageContext = NULL;
++    ctx->Sequence       = info->msg_id;
++    ctx->MessageId      = info->msg_id;
++    ctx->CallbackId     = info->callback_id;
++    attrs->ValidAttributes |= ALPC_MESSAGE_CONTEXT_ATTRIBUTE;
++}
++
++/* waits for a message in the port, or the timeout */
++static NTSTATUS alpc_wait( HANDLE handle, LARGE_INTEGER *timeout )
++{
++    NTSTATUS status = NtWaitForSingleObject( handle, FALSE, timeout );
++    if (status == STATUS_TIMEOUT) return STATUS_TIMEOUT;
++    return NT_SUCCESS(status) ? STATUS_SUCCESS : status;
++}
++
+ NTSTATUS WINAPI NtAlpcAcceptConnectPort( HANDLE *communication_port, HANDLE connection_port,
+                                          DWORD flags, OBJECT_ATTRIBUTES *obj_attr,
+                                          ALPC_PORT_ATTRIBUTES *port_attr, void *port_context,
+                                          ALPC_PORT_MESSAGE *send_msg,
+                                          ALPC_MESSAGE_ATTRIBUTES *send_msg_attr, BOOLEAN accept )
+ {
+-    FIXME( "%p, %p, %#x, %p, %p, %p, %p, %p, %d stub!\n", communication_port, connection_port,
++    data_size_t size;
++    const void *data = alpc_msg_data( send_msg, &size );
++    NTSTATUS status;
++
++    TRACE( "%p, %p, %#x, %p, %p, %p, %p, %p, %d\n", communication_port, connection_port,
+            (unsigned int)flags, obj_attr, port_attr, port_context, send_msg, send_msg_attr, accept );
+-    return STATUS_NOT_IMPLEMENTED;
++
++    if (!send_msg) return STATUS_INVALID_PARAMETER;
++    if (communication_port) *communication_port = NULL;
++
++    SERVER_START_REQ( alpc_accept_connect )
++    {
++        req->port    = wine_server_obj_handle( connection_port );
++        req->msg_id  = send_msg->MessageId;
++        req->accept  = accept;
++        req->context = wine_server_client_ptr( port_context );
++        if (size) wine_server_add_data( req, data, size );
++        status = wine_server_call( req );
++        if (!status && communication_port) *communication_port = wine_server_ptr_handle( reply->handle );
++    }
++    SERVER_END_REQ;
++    return status;
+ }
+ 
+ NTSTATUS WINAPI NtAlpcConnectPort( HANDLE *port_handle, UNICODE_STRING *port_name,
+@@ -47,10 +155,70 @@
+                                    ALPC_MESSAGE_ATTRIBUTES *send_msg_attr,
+                                    ALPC_MESSAGE_ATTRIBUTES *recv_msg_attr, LARGE_INTEGER *timeout )
+ {
+-    FIXME( "%p, %s, %p, %p, %#x, %p, %p, %p, %p, %p, %p stub!\n", port_handle,
++    struct alpc_received info;
++    ALPC_PORT_MESSAGE *reply_msg;
++    data_size_t size;
++    const void *data = alpc_msg_data( connect_msg, &size );
++    SIZE_T reply_size = sizeof(ALPC_PORT_MESSAGE) + ALPC_MAX_DATA;
++    HANDLE handle = NULL;
++    NTSTATUS status;
++
++    TRACE( "%p, %s, %p, %p, %#x, %p, %p, %p, %p, %p, %p\n", port_handle,
+            debugstr_us( port_name ), obj_attr, port_attr, (unsigned int)flags, required_server_sid,
+            connect_msg, connect_msg_size, send_msg_attr, recv_msg_attr, timeout );
+-    return STATUS_NOT_IMPLEMENTED;
++
++    if (!port_handle || !port_name) return STATUS_INVALID_PARAMETER;
++    *port_handle = NULL;
++
++    SERVER_START_REQ( alpc_connect_port )
++    {
++        req->flags       = port_attr ? port_attr->Flags : 0;
++        req->max_msg_len = port_attr ? port_attr->MaxMessageLength : 65535;
++        req->name_size   = port_name->Length;
++        wine_server_add_data( req, port_name->Buffer, port_name->Length );
++        if (size) wine_server_add_data( req, data, size );
++        if (!(status = wine_server_call( req ))) handle = wine_server_ptr_handle( reply->handle );
++    }
++    SERVER_END_REQ;
++    if (status) return status;
++
++    /* the server's answer, accepted or refused */
++    if (!(reply_msg = malloc( reply_size )))
++    {
++        NtClose( handle );
++        return STATUS_NO_MEMORY;
++    }
++    for (;;)
++    {
++        status = alpc_receive( handle, 0, reply_msg, reply_size, NULL, &info );
++        if (status != STATUS_PENDING) break;
++        if ((status = alpc_wait( handle, timeout ))) break;
++    }
++    if (!status && info.type != ALPC_CONNECTION_REPLY) status = STATUS_PORT_CONNECTION_REFUSED;
++    if (!status) status = info.status;
++    if (status)
++    {
++        free( reply_msg );
++        NtClose( handle );
++        return status;
++    }
++    if (connect_msg)
++    {
++        SIZE_T room = connect_msg_size ? *connect_msg_size : sizeof(*connect_msg) + connect_msg->DataLength;
++        SIZE_T copy = min( (SIZE_T)reply_msg->DataLength, room > sizeof(*connect_msg) ? room - sizeof(*connect_msg) : 0 );
++
++        memcpy( connect_msg + 1, reply_msg + 1, copy );
++        connect_msg->DataLength  = copy;
++        connect_msg->TotalLength = sizeof(*connect_msg) + copy;
++        connect_msg->Type        = LPC_REPLY;
++        connect_msg->MessageId   = info.msg_id;
++        connect_msg->ClientId    = reply_msg->ClientId;
++        if (connect_msg_size) *connect_msg_size = connect_msg->TotalLength;
++    }
++    alpc_fill_context( recv_msg_attr, &info );
++    free( reply_msg );
++    *port_handle = handle;
++    return STATUS_SUCCESS;
+ }
+ 
+ NTSTATUS WINAPI NtAlpcCreatePort( HANDLE *port_handle, OBJECT_ATTRIBUTES *attr, ALPC_PORT_ATTRIBUTES *port_attr )
+@@ -112,8 +280,17 @@
+ 
+ NTSTATUS WINAPI NtAlpcDisconnectPort( HANDLE port_handle, ULONG flags )
+ {
+-    FIXME( "%p, %#x stub!\n", port_handle, (unsigned int)flags );
+-    return STATUS_NOT_IMPLEMENTED;
++    NTSTATUS status;
++
++    TRACE( "%p, %#x\n", port_handle, (unsigned int)flags );
++
++    SERVER_START_REQ( alpc_disconnect_port )
++    {
++        req->port = wine_server_obj_handle( port_handle );
++        status = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    return status;
+ }
+ 
+ NTSTATUS WINAPI NtAlpcSendWaitReceivePort( HANDLE port_handle, ULONG flags,
+@@ -123,13 +300,113 @@
+                                            ALPC_MESSAGE_ATTRIBUTES *recv_msg_attr,
+                                            LARGE_INTEGER *timeout )
+ {
+-    FIXME( "%p, %#x, %p, %p, %p, %p, %p, %p stub!\n", port_handle, (unsigned int)flags, send_msg,
++    SIZE_T buffer_size = recv_buffer_size ? *recv_buffer_size : sizeof(ALPC_PORT_MESSAGE) + ALPC_MAX_DATA;
++    struct alpc_received info;
++    unsigned int reply_to = 0;
++    HANDLE reply_event = NULL;
++    NTSTATUS status;
++
++    TRACE( "%p, %#x, %p, %p, %p, %p, %p, %p\n", port_handle, (unsigned int)flags, send_msg,
+            send_msg_attr, recv_msg, recv_buffer_size, recv_msg_attr, timeout );
+-    return STATUS_NOT_IMPLEMENTED;
++    if (send_msg_attr)
++        TRACE( "send attributes %#x valid %#x\n", (unsigned int)send_msg_attr->AllocatedAttributes,
++               (unsigned int)send_msg_attr->ValidAttributes );
++    if (recv_msg && recv_msg_attr) recv_msg_attr->ValidAttributes = 0;
++
++    if (send_msg)
++    {
++        data_size_t size;
++        const void *data = alpc_msg_data( send_msg, &size );
++
++        TRACE( "send type %#x id %u callback %u size %u\n", send_msg->Type, (unsigned int)send_msg->MessageId,
++               (unsigned int)send_msg->CallbackId, size );
++        SERVER_START_REQ( alpc_send_message )
++        {
++            req->port        = wine_server_obj_handle( port_handle );
++            req->flags       = flags;
++            req->type        = send_msg->Type;
++            req->msg_id      = send_msg->MessageId;
++            req->callback_id = send_msg->CallbackId;
++            if (size) wine_server_add_data( req, data, size );
++            if (!(status = wine_server_call( req )))
++            {
++                reply_event = wine_server_ptr_handle( reply->reply_event );
++                reply_to    = reply->msg_id;
++            }
++        }
++        SERVER_END_REQ;
++        if (status)
++        {
++            WARN( "send: %#x\n", (unsigned int)status );
++            return status;
++        }
++        send_msg->MessageId = reply_to;
++        send_msg->ClientId = NtCurrentTeb()->ClientId;
++    }
++    if (!recv_msg)
++    {
++        if (reply_event) NtClose( reply_event );
++        return STATUS_SUCCESS;
++    }
++
++    if (reply_event)
++    {
++        /* a synchronous request: its reply, nothing else */
++        status = alpc_wait( reply_event, timeout );
++        NtClose( reply_event );
++        if (status) return status;
++        status = alpc_receive( port_handle, reply_to, recv_msg, buffer_size, recv_buffer_size, &info );
++        if (status == STATUS_PENDING) return STATUS_PORT_DISCONNECTED;  /* nobody answered it */
++    }
++    else
++    {
++        for (;;)
++        {
++            status = alpc_receive( port_handle, 0, recv_msg, buffer_size, recv_buffer_size, &info );
++            if (status != STATUS_PENDING) break;
++            if (timeout && !timeout->QuadPart) return STATUS_TIMEOUT;
++            if ((status = alpc_wait( port_handle, timeout ))) return status;
++        }
++    }
++    if (!status) alpc_fill_context( recv_msg_attr, &info );
++    if (!status) TRACE( "received type %#x id %u callback %u size %u\n", recv_msg->Type,
++                        (unsigned int)recv_msg->MessageId, (unsigned int)recv_msg->CallbackId, recv_msg->DataLength );
++    else WARN( "receive: %#x\n", (unsigned int)status );
++    return status;
+ }
+ 
++/* the thread takes on the client's token, as for a pipe's client: a copy of the
++ * token of the process that sent the message (its ClientId), at the
++ * impersonation level; CoreMessaging's server opens it (OpenThreadToken) to
++ * see whose the connection is */
+ NTSTATUS WINAPI NtAlpcImpersonateClientOfPort( HANDLE port_handle, ALPC_PORT_MESSAGE *msg, void *reserved )
+ {
+-    FIXME( "%p, %p, %p stub!\n", port_handle, msg, reserved );
+-    return STATUS_NOT_IMPLEMENTED;
++    SECURITY_QUALITY_OF_SERVICE qos = { sizeof(qos), SecurityImpersonation, SECURITY_STATIC_TRACKING, FALSE };
++    OBJECT_ATTRIBUTES attr;
++    CLIENT_ID cid;
++    HANDLE process = 0, token = 0, copy = 0;
++    NTSTATUS status;
++
++    TRACE( "%p, %p, %p\n", port_handle, msg, reserved );
++    if (!msg) return STATUS_INVALID_PARAMETER;
++
++    cid.UniqueProcess = msg->ClientId.UniqueProcess;
++    cid.UniqueThread  = 0;
++    InitializeObjectAttributes( &attr, NULL, 0, NULL, NULL );
++    if (!cid.UniqueProcess || cid.UniqueProcess == NtCurrentTeb()->ClientId.UniqueProcess)
++        status = NtOpenProcessToken( NtCurrentProcess(), TOKEN_DUPLICATE, &token );
++    else if (!(status = NtOpenProcess( &process, PROCESS_QUERY_LIMITED_INFORMATION, &attr, &cid )))
++    {
++        status = NtOpenProcessToken( process, TOKEN_DUPLICATE, &token );
++        NtClose( process );
++    }
++    if (status) return status == STATUS_INVALID_CID ? STATUS_PORT_DISCONNECTED : status;
++
++    attr.SecurityQualityOfService = &qos;
++    status = NtDuplicateToken( token, TOKEN_IMPERSONATE | TOKEN_QUERY, &attr, FALSE, TokenImpersonation, &copy );
++    NtClose( token );
++    if (status) return status;
++    status = NtSetInformationThread( NtCurrentThread(), ThreadImpersonationToken, &copy, sizeof(copy) );
++    NtClose( copy );
++    return status;
+ }
+diff -ruN a/server/protocol.def b/server/protocol.def
+--- a/server/protocol.def	2026-11-29 19:48:28.427965000 +0100
++++ b/server/protocol.def	2026-11-29 19:48:39.639964700 +0100
+@@ -4475,6 +4475,68 @@
+ @END
+ 
+ 
++/* Arctic: connect to a named ALPC connection port */
++@REQ(alpc_connect_port)
++    unsigned int        flags;          /* flags in port attributes */
++    mem_size_t          max_msg_len;    /* max message length in port attributes */
++    data_size_t         name_size;      /* size of the connection port's name */
++    VARARG(name,unicode_str,name_size); /* the connection port's name */
++    VARARG(msg,bytes);                  /* the connection message's data */
++@REPLY
++    obj_handle_t        handle;         /* the client's communication port */
++    unsigned int        msg_id;         /* the connection request's id */
++@END
++
++
++/* Arctic: accept or refuse an ALPC connection request */
++@REQ(alpc_accept_connect)
++    obj_handle_t        port;           /* the connection port */
++    unsigned int        msg_id;         /* the connection request's id */
++    int                 accept;         /* accept it, or refuse it */
++    client_ptr_t        context;        /* the server's context of the connection */
++    VARARG(msg,bytes);                  /* the reply's data */
++@REPLY
++    obj_handle_t        handle;         /* the server's communication port */
++@END
++
++
++/* Arctic: send a message through an ALPC port */
++@REQ(alpc_send_message)
++    obj_handle_t        port;           /* the port it goes through */
++    unsigned int        flags;          /* ALPC_MSGFLG_* */
++    unsigned int        type;           /* LPC_* type */
++    unsigned int        msg_id;         /* the request it answers, for a reply */
++    unsigned int        callback_id;
++    VARARG(msg,bytes);                  /* the message's data */
++@REPLY
++    unsigned int        msg_id;         /* the message's id */
++    obj_handle_t        reply_event;    /* signaled when the reply comes (a synchronous request) */
++@END
++
++
++/* Arctic: take a message from an ALPC port */
++@REQ(alpc_receive_message)
++    obj_handle_t        port;           /* the port */
++    unsigned int        reply_to;       /* only the reply to this request, or 0: the next message */
++@REPLY
++    unsigned int        type;           /* LPC_* type */
++    unsigned int        msg_id;
++    unsigned int        callback_id;
++    unsigned int        status;         /* a connection's: accepted or refused */
++    process_id_t        pid;            /* the sender */
++    thread_id_t         tid;
++    client_ptr_t        context;        /* the connection's context (on the server's side) */
++    data_size_t         total;          /* the size of the message's data */
++    VARARG(msg,bytes);                  /* the message's data */
++@END
++
++
++/* Arctic: disconnect an ALPC communication port */
++@REQ(alpc_disconnect_port)
++    obj_handle_t        port;
++@END
++
++
+ /* Arctic: share a process's fast call area with the server (fast calls) */
+ @REQ(register_fastcall)
+     int          area_fd;      /* sealed memfd of a fastcall_area_t, -1 once the process has one */

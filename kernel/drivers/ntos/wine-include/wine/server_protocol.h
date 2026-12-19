@@ -6429,6 +6429,98 @@ struct alpc_create_port_reply
 
 
 
+struct alpc_connect_port_request
+{
+    struct request_header __header;
+    unsigned int        flags;
+    mem_size_t          max_msg_len;
+    data_size_t         name_size;
+    /* VARARG(name,unicode_str,name_size); */
+    /* VARARG(msg,bytes); */
+    char __pad_28[4];
+};
+struct alpc_connect_port_reply
+{
+    struct reply_header __header;
+    obj_handle_t        handle;
+    unsigned int        msg_id;
+};
+
+
+
+struct alpc_accept_connect_request
+{
+    struct request_header __header;
+    obj_handle_t        port;
+    unsigned int        msg_id;
+    int                 accept;
+    client_ptr_t        context;
+    /* VARARG(msg,bytes); */
+};
+struct alpc_accept_connect_reply
+{
+    struct reply_header __header;
+    obj_handle_t        handle;
+    char __pad_12[4];
+};
+
+
+
+struct alpc_send_message_request
+{
+    struct request_header __header;
+    obj_handle_t        port;
+    unsigned int        flags;
+    unsigned int        type;
+    unsigned int        msg_id;
+    unsigned int        callback_id;
+    /* VARARG(msg,bytes); */
+};
+struct alpc_send_message_reply
+{
+    struct reply_header __header;
+    unsigned int        msg_id;
+    obj_handle_t        reply_event;
+};
+
+
+
+struct alpc_receive_message_request
+{
+    struct request_header __header;
+    obj_handle_t        port;
+    unsigned int        reply_to;
+    char __pad_20[4];
+};
+struct alpc_receive_message_reply
+{
+    struct reply_header __header;
+    unsigned int        type;
+    unsigned int        msg_id;
+    unsigned int        callback_id;
+    unsigned int        status;
+    process_id_t        pid;
+    thread_id_t         tid;
+    client_ptr_t        context;
+    data_size_t         total;
+    /* VARARG(msg,bytes); */
+    char __pad_44[4];
+};
+
+
+
+struct alpc_disconnect_port_request
+{
+    struct request_header __header;
+    obj_handle_t        port;
+};
+struct alpc_disconnect_port_reply
+{
+    struct reply_header __header;
+};
+
+
+
 struct register_fastcall_request
 {
     struct request_header __header;
@@ -6776,6 +6868,11 @@ enum request
     REQ_d3dkmt_mutex_acquire,
     REQ_d3dkmt_mutex_release,
     REQ_alpc_create_port,
+    REQ_alpc_connect_port,
+    REQ_alpc_accept_connect,
+    REQ_alpc_send_message,
+    REQ_alpc_receive_message,
+    REQ_alpc_disconnect_port,
     REQ_register_fastcall,
     REQ_get_desktop_id,
     REQ_NB_REQUESTS
@@ -7101,6 +7198,11 @@ union generic_request
     struct d3dkmt_mutex_acquire_request d3dkmt_mutex_acquire_request;
     struct d3dkmt_mutex_release_request d3dkmt_mutex_release_request;
     struct alpc_create_port_request alpc_create_port_request;
+    struct alpc_connect_port_request alpc_connect_port_request;
+    struct alpc_accept_connect_request alpc_accept_connect_request;
+    struct alpc_send_message_request alpc_send_message_request;
+    struct alpc_receive_message_request alpc_receive_message_request;
+    struct alpc_disconnect_port_request alpc_disconnect_port_request;
     struct register_fastcall_request register_fastcall_request;
     struct get_desktop_id_request get_desktop_id_request;
 };
@@ -7424,6 +7526,11 @@ union generic_reply
     struct d3dkmt_mutex_acquire_reply d3dkmt_mutex_acquire_reply;
     struct d3dkmt_mutex_release_reply d3dkmt_mutex_release_reply;
     struct alpc_create_port_reply alpc_create_port_reply;
+    struct alpc_connect_port_reply alpc_connect_port_reply;
+    struct alpc_accept_connect_reply alpc_accept_connect_reply;
+    struct alpc_send_message_reply alpc_send_message_reply;
+    struct alpc_receive_message_reply alpc_receive_message_reply;
+    struct alpc_disconnect_port_reply alpc_disconnect_port_reply;
     struct register_fastcall_reply register_fastcall_reply;
     struct get_desktop_id_reply get_desktop_id_reply;
 };

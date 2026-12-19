@@ -1,0 +1,158 @@
+From: Project Arctic
+Subject: dxvk: empty memory chunks are kept for 5 minutes, system memory ones freed on a thread of their own.
+
+On NVIDIA (580, GTX 1050) allocating or freeing a chunk is slow and,
+for as long as it takes, holds back vkQueueSubmit on every other thread
+of the process: a 256 MB system memory chunk takes ~70 ms to allocate
+and ~30 ms to free (submissions meanwhile waited up to 85 and 39 ms),
+64 MB 25 and 9 ms, 256 MB of video memory 8 and 5 ms (submissions up to
+21 ms). DXVK freed a chunk that stayed empty for 20 s, from the timed
+memory tasks under the allocator lock on the submission thread, and
+allocated it again at the next burst of resources: in Counter-Strike 2
+frames of 50-60 ms every few seconds on the 500 ms grid of those tasks,
+and longer freezes when players or effects came into view.
+
+Empty chunks of any memory type now stay for 5 minutes; the budget and
+the limit on unused memory per pool still free them when needed. Chunks
+of memory types that are not device-local are freed on a thread of
+their own (dxvk-memfree), outside the allocator lock; video memory is
+still freed right away, as an allocation may wait for the room. The
+destructor lets the thread finish and frees synchronously from then on.
+---diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+index 8c5578d..6f23b43 100644
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -790,6 +790,16 @@ namespace dxvk {
+   DxvkMemoryAllocator::~DxvkMemoryAllocator() {
+     auto vk = m_device->vkd();
+ 
++    // Arctic: the free thread finishes what is queued, and chunks
++    // freed from here on are freed right away
++    { std::unique_lock lock(m_freeMutex);
++      m_freeStopped = true;
++      m_freeCond.notify_one();
++    }
++
++    if (m_freeThread.joinable())
++      m_freeThread.join();
++
+     // Free all resources that are still queued up for relocation
+     // before destroying any allocator structures
+     m_relocations.clear();
+@@ -1627,11 +1637,64 @@ namespace dxvk {
+   void DxvkMemoryAllocator::freeDeviceMemory(
+           DxvkMemoryType&       type,
+           DxvkDeviceMemory      memory) {
++    type.stats.memoryAllocated -= memory.size;
++
++    // Arctic: giving system memory back to the driver takes a long time
++    // (a 256 MB chunk ~30 ms on NVIDIA), and this runs under the allocator
++    // lock, often on the submission thread: every thread that allocated
++    // waited for it as well. Such chunks go to a thread of their own. The
++    // driver itself still holds back submissions meanwhile, which is why
++    // empty chunks are kept longer (freeEmptyChunksInPool). Video memory
++    // is freed right away, as an allocation may be waiting for the room.
++    if (!(type.properties.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
++      std::unique_lock lock(m_freeMutex);
++
++      if (!m_freeStopped) {
++        if (!m_freeThread.joinable())
++          m_freeThread = dxvk::thread([this] { runFreeThread(); });
++
++        m_freeQueue.push_back(memory);
++        m_freeCond.notify_one();
++        return;
++      }
++    }
++
++    destroyDeviceMemory(memory);
++  }
++
++
++  void DxvkMemoryAllocator::destroyDeviceMemory(
++    const DxvkDeviceMemory&     memory) {
+     auto vk = m_device->vkd();
+     vk->vkDestroyBuffer(vk->device(), memory.buffer, nullptr);
+     vk->vkFreeMemory(vk->device(), memory.memory, nullptr);
++  }
+ 
+-    type.stats.memoryAllocated -= memory.size;
++
++  void DxvkMemoryAllocator::runFreeThread() {
++    env::setThreadName("dxvk-memfree");
++
++    std::vector<DxvkDeviceMemory> batch;
++    std::unique_lock lock(m_freeMutex);
++
++    while (true) {
++      m_freeCond.wait(lock, [this] {
++        return m_freeStopped || !m_freeQueue.empty();
++      });
++
++      // Stopped with nothing left to free
++      if (m_freeQueue.empty())
++        break;
++
++      std::swap(batch, m_freeQueue);
++      lock.unlock();
++
++      for (const auto& memory : batch)
++        destroyDeviceMemory(memory);
++
++      batch.clear();
++      lock.lock();
++    }
+   }
+ 
+ 
+@@ -1788,11 +1851,18 @@ namespace dxvk {
+ 
+       // Free chunks that have not been used in some time, but only free
+       // one chunk per iteration. Reset the timer if we already freed one.
++      // Arctic: 5 minutes instead of 20 s. A game streams resources in
++      // bursts (players, effects coming into view), and on NVIDIA every
++      // allocation or free of a chunk holds back the submissions of all
++      // threads for as long as it takes (a 256 MB system memory chunk
++      // ~70 ms to allocate, ~30 ms to free): a chunk freed after 20 s and
++      // allocated again at the next burst is two freezes. The budget and
++      // the limit on unused memory above still free chunks when needed.
+       if (!shouldFree && time != high_resolution_clock::time_point()) {
+         if (chunk.unusedTime == high_resolution_clock::time_point() || chunkFreed)
+           chunk.unusedTime = time;
+         else
+-          shouldFree = time - chunk.unusedTime >= std::chrono::seconds(20);
++          shouldFree = time - chunk.unusedTime >= std::chrono::seconds(300);
+       }
+ 
+       if (shouldFree) {
+diff --git a/src/dxvk/dxvk_memory.h b/src/dxvk/dxvk_memory.h
+index ace76a8..b5aed7b 100644
+--- a/src/dxvk/dxvk_memory.h
++++ b/src/dxvk/dxvk_memory.h
+@@ -1418,6 +1418,14 @@ namespace dxvk {
+     std::atomic<bool>   m_overBudget = { false };
+     std::array<DxvkMemoryStats, VK_MAX_MEMORY_HEAPS> m_adapterHeapStats = { };
+ 
++    // Arctic: system memory chunks are freed on a thread of their own
++    alignas(CACHE_LINE_SIZE)
++    dxvk::mutex                   m_freeMutex;
++    dxvk::condition_variable      m_freeCond;
++    std::vector<DxvkDeviceMemory> m_freeQueue;
++    bool                          m_freeStopped = false;
++    dxvk::thread                  m_freeThread;
++
+     alignas(CACHE_LINE_SIZE)
+     dxvk::mutex               m_resourceMutex;
+     std::unordered_map<uint64_t, DxvkPagedResource*> m_resourceMap;
+@@ -1441,6 +1449,11 @@ namespace dxvk {
+             VkDeviceSize          requiredSize,
+             VkDeviceSize          desiredSize);
+ 
++    void destroyDeviceMemory(
++      const DxvkDeviceMemory&     memory);
++
++    void runFreeThread();
++
+     void freeDeviceMemory(
+             DxvkMemoryType&       type,
+             DxvkDeviceMemory      memory);

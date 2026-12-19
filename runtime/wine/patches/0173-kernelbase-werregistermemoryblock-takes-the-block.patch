@@ -1,0 +1,35 @@
+From: Project Arctic
+Subject: kernelbase: WerRegisterMemoryBlock takes the block.
+
+WinUI 3's compositor (dwmcorei.dll of the Windows App SDK) registers blocks
+of memory for the crash dump while it loads, and gave up on E_NOTIMPL: its
+DllMain failed and no WinUI 3 program could draw. Windows takes the block
+for a dump nothing here writes; WerUnregisterMemoryBlock lets it go.
+---
+diff -ruN a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+--- a/dlls/kernelbase/debug.c	2026-11-30 01:16:39.265468800 +0100
++++ b/dlls/kernelbase/debug.c	2026-11-30 01:16:39.264468800 +0100
+@@ -862,8 +862,10 @@
+  */
+ HRESULT WINAPI /* DECLSPEC_HOTPATCH */ WerRegisterMemoryBlock( void *block, DWORD size )
+ {
+-    FIXME( "(%p %ld) stub\n", block, size );
+-    return E_NOTIMPL;
++    /* Arctic: a block for the crash dump, which Windows takes and nothing
++     * here writes; WinUI 3's dwmcorei.dll refused to load on E_NOTIMPL */
++    TRACE( "(%p %ld)\n", block, size );
++    return S_OK;
+ }
+ 
+ 
+@@ -912,8 +914,8 @@
+  */
+ HRESULT WINAPI /* DECLSPEC_HOTPATCH */ WerUnregisterMemoryBlock( void *block )
+ {
+-    FIXME( "(%p) stub\n", block );
+-    return E_NOTIMPL;
++    TRACE( "(%p)\n", block );
++    return S_OK;
+ }
+ 
+ 
