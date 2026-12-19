@@ -1,0 +1,89 @@
+From: Project Arctic
+Subject: taskkill: A process younger than its child is not its parent.
+
+2026-12-14 12:01:47: an IDE stopped a background command with taskkill /T /F
+and services.exe, every service, Explorer and the IDE itself went with it. The
+process that starts services.exe ends right after the start, and so does the
+one that starts Explorer; their IDs are free to be given again. Once a bash had
+one of them, /T took services.exe for its child, and all that services.exe
+started for its grandchildren.
+
+/T now follows a parent only if it was created before its child. The
+system's own processes are never taken for someone's children: the clock is set
+back by seconds after a start, when their creation times are ahead.
+---
+--- a/programs/taskkill/taskkill.c
++++ b/programs/taskkill/taskkill.c
+@@ -37,6 +37,7 @@
+ static struct
+ {
+     PROCESSENTRY32W p;
++    ULONGLONG created;  /* 0 if it cannot be told */
+     BOOL matched;
+     BOOL is_numeric;
+ }
+@@ -133,6 +134,36 @@
+     return TRUE;
+ }
+ 
++static ULONGLONG get_creation_time(DWORD pid)
++{
++    FILETIME created, exited, kernel, user;
++    ULONGLONG ret = 0;
++    HANDLE process;
++
++    if (!(process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)))
++        return 0;
++    if (GetProcessTimes(process, &created, &exited, &kernel, &user))
++        ret = ((ULONGLONG)created.dwHighDateTime << 32) | created.dwLowDateTime;
++    CloseHandle(process);
++    return ret;
++}
++
++/* The processes the system stands on. They are nobody's children: those that
++ * started them are gone since the start of the system. */
++static BOOL is_system_process(unsigned int index)
++{
++    static const WCHAR *const names[] =
++    {
++        L"system", L"smss.exe", L"csrss.exe", L"wininit.exe", L"winlogon.exe", L"services.exe",
++        L"lsass.exe", L"dwm.exe", L"explorer.exe",
++    };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(names); ++i)
++        if (!wcsicmp(process_list[index].p.szExeFile, names[i])) return TRUE;
++    return FALSE;
++}
++
+ static BOOL enumerate_processes(void)
+ {
+     unsigned int alloc_count = 128;
+@@ -153,6 +184,7 @@
+ 
+     do
+     {
++        process_list[process_count].created = get_creation_time(process_list[process_count].p.th32ProcessID);
+         process_list[process_count].is_numeric = FALSE;
+         process_list[process_count++].matched = FALSE;
+         if (process_count == alloc_count)
+@@ -244,13 +276,18 @@
+     DWORD parent_id = process_list[process_index].p.th32ParentProcessID;
+     unsigned int i;
+ 
+-    if (!parent_id)
++    if (!parent_id || is_system_process(process_index))
+         return FALSE;
+ 
+     for (i = 0; i < process_count; ++i)
+     {
+         if (process_list[i].p.th32ProcessID == parent_id)
+         {
++            /* The parent may be long gone and its ID another process's by now:
++             * one that is younger than its child is not the parent. */
++            if (!process_list[i].created || !process_list[process_index].created ||
++                process_list[i].created > process_list[process_index].created)
++                return FALSE;
+             *parent_index = i;
+             return TRUE;
+         }

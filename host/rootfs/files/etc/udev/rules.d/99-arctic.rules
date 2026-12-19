@@ -4,6 +4,11 @@ SUBSYSTEM=="drm", KERNEL=="card*|renderD*", OWNER="nt"
 SUBSYSTEM=="input", KERNEL=="event*", OWNER="nt"
 SUBSYSTEM=="sound", OWNER="nt"
 SUBSYSTEM=="hidraw", OWNER="nt"
+# but not MSI's keyboard light controller (MSI EPF USB, 1770:ff00), which the
+# kernel's gt683r_led drives: opened from hidraw, usbhid reads its interrupt
+# pipe, which never answers, and resets it every 1.3 s; the endless resets
+# kept the laptop from sleeping (screen dark, fans on) and it failed to wake
+SUBSYSTEM=="hidraw", DRIVERS=="gt683r_led", OWNER="root", MODE="0600"
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", OWNER="nt"
 
 # Power (docs/power.md): the power policy of the NT world sets the panel's

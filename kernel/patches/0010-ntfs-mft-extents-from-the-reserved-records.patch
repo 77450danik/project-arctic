@@ -1,0 +1,93 @@
+From: Arctic
+Subject: [PATCH] ntfs: $MFT's own extent records come from the reserved records 16-23
+
+A volume with every mft record in use said it was full with gigabytes free
+(D: on 2026-11-28: 573040 of 573040 records, 9 GB free; git, builds and
+installs failed to create files). $MFT has to grow then, and on a volume
+where it is fragmented its runlist no longer fits in its base record: the
+new run needs an extent record, and the driver looked for one only through
+the mft bitmap, among the first records, all in use:
+
+  ntfs_attr_update_mapping_pairs(): Failed to allocate extent record
+  ntfs_mft_record_alloc(): Failed to extend mft data allocation.
+
+Windows keeps records 16 to 23 for exactly this. They are marked in use in
+the mft bitmap from the start, by format and by mkntfs, but stay empty in
+the mft itself. An extent record of $MFT is now taken from one of them that
+is not in use when the bitmap has none, as Windows does.
+
+diff -ruN a/fs/ntfs/mft.c b/fs/ntfs/mft.c
+--- a/fs/ntfs/mft.c	2026-11-28 20:52:25.121503400 +0100
++++ b/fs/ntfs/mft.c	2026-11-28 20:54:12.598179500 +0100
+@@ -1005,6 +1005,51 @@
+ 	return -ENOSPC;
+ }
+ 
++/*
++ * ntfs_mft_reserved_free_rec - a free one of the records kept for $MFT itself
++ * @vol:	volume on which to search
++ *
++ * Windows keeps mft records 16 to 23 for the extent records of $MFT's own
++ * attributes. They are marked in use in the mft bitmap from the start (format
++ * and mkntfs both do so), but stay empty in the mft until $MFT needs one: when
++ * its runlist no longer fits in its base record, it gets an attribute list and
++ * the runlist goes on in one of them. Records found through the mft bitmap
++ * cannot serve once every record is in use, and that is exactly when $MFT has
++ * to grow: the volume said it was full with gigabytes free. One of these is
++ * free when its record is not in use, whatever the bitmap says.
++ *
++ * Return the record on success and -errno on error, -ENOSPC when all of them
++ * hold extents of $MFT already.
++ *
++ * Locking: Caller must hold vol->mftbmp_lock for writing.
++ */
++static s64 ntfs_mft_reserved_free_rec(struct ntfs_volume *vol)
++{
++	s64 rec;
++
++	for (rec = 16; rec < RESERVED_MFT_RECORDS; rec++) {
++		struct folio *folio;
++		struct mft_record *m;
++		bool in_use;
++
++		folio = read_mapping_folio(vol->mft_ino->i_mapping,
++				NTFS_MFT_NR_TO_PIDX(vol, rec), NULL);
++		if (IS_ERR(folio))
++			return PTR_ERR(folio);
++		m = (struct mft_record *)((u8 *)kmap_local_folio(folio, 0) +
++				NTFS_MFT_NR_TO_POFS(vol, rec));
++		in_use = ntfs_is_file_record(m->magic) &&
++				(m->flags & MFT_RECORD_IN_USE);
++		kunmap_local(m);
++		folio_put(folio);
++		if (!in_use) {
++			ntfs_debug("Reserved mft record 0x%llx is free.", rec);
++			return rec;
++		}
++	}
++	return -ENOSPC;
++}
++
+ static int ntfs_mft_attr_extend(struct ntfs_inode *ni)
+ {
+ 	int ret = 0;
+@@ -2067,6 +2112,19 @@
+ 	}
+ 
+ 	if (base_ni && base_ni->mft_no == FILE_MFT) {
++		/* the records Windows keeps for $MFT's own extents */
++		bit = ntfs_mft_reserved_free_rec(vol);
++		if (bit >= 0) {
++			err = ntfs_bitmap_set_bit(vol->mftbmp_ino, bit);
++			if (!err) {
++				ntfs_debug("Found reserved record for $MFT, bit 0x%llx.",
++						(long long)bit);
++				/* never counted free: the count stays as it is */
++				ntfs_inc_free_mft_records(vol, 1);
++				goto have_alloc_rec;
++			}
++			bit = err;
++		}
+ 		memalloc_nofs_restore(memalloc_flags);
+ 		return bit;
+ 	}

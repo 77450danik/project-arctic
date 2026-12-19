@@ -1609,44 +1609,42 @@ static void kill_nt_programs(void)
     usleep(500000); /* they are reaped by the waits that follow (child_exited) */
 }
 
-/* NT's executive: in the kernel (nt_boot), else wineserver as before. The
- * kernel's runs as nt with the environment wineserver had, from the prefix. */
+/* NT's executive: ntos, in the kernel (nt_boot), run as nt with the
+ * environment of the prefix. There is no other: wineserver is gone from
+ * Arctic (docs/ntos.md), and a kernel whose executive cannot start stops the
+ * machine with the reason, as Windows stops when ntoskrnl cannot. */
 static void start_executive(void)
 {
-    /* ntos has no USER of its own: with arctic.win32k=0 wineserver serves */
-    if (!strstr(cmdline_buf, "arctic.ntos=0") && !strstr(cmdline_buf, "arctic.win32k=0")) {
-        static char env[8192];
-        size_t len = 0;
+    static char env[8192];
+    size_t len = 0;
 
-        for (int i = 0; nt_env[i]; i++) {
-            size_t n = strlen(nt_env[i]) + 1;
+    for (int i = 0; nt_env[i]; i++) {
+        size_t n = strlen(nt_env[i]) + 1;
 
-            if (len + n >= sizeof(env))
-                break;
-            memcpy(env + len, nt_env[i], n);
-            len += n;
-        }
-        env[len++] = 0;
-        struct nt_boot boot = {
-            .config_dir = (uintptr_t)PREFIX,
-            .environ = (uintptr_t)env,
-            .environ_size = (uint32_t)len,
-            .uid = nt_uid,
-            .gid = nt_gid,
-            .protocol = NT_PROTOCOL,
-        };
-        double at = uptime();
-        if (!syscall(__NR_nt_boot, &boot)) {
-            ntos_on = 1;
-            say("NT's executive is in the kernel (%.0f ms)", (uptime() - at) * 1000);
-            return;
-        }
-        /* ENOSYS: a kernel without it; EIO: it could not start (kernel.log says why) */
-        say("NT's executive in the kernel: %s, wineserver serves", strerror(errno));
+        if (len + n >= sizeof(env))
+            break;
+        memcpy(env + len, nt_env[i], n);
+        len += n;
     }
-    char *wineserver[] = {"/usr/bin/ntexec", "-f", "-p", NULL};
-    wineserver_pid = spawn(wineserver, 1, ntlog);
-    say("ntexec pid %d", wineserver_pid);
+    env[len++] = 0;
+    struct nt_boot boot = {
+        .config_dir = (uintptr_t)PREFIX,
+        .environ = (uintptr_t)env,
+        .environ_size = (uint32_t)len,
+        .uid = nt_uid,
+        .gid = nt_gid,
+        .protocol = NT_PROTOCOL,
+    };
+    double at = uptime();
+    if (!syscall(__NR_nt_boot, &boot)) {
+        ntos_on = 1;
+        say("NT's executive is in the kernel (%.0f ms)", (uptime() - at) * 1000);
+        return;
+    }
+    /* ENOSYS: a kernel without it; EPROTO: another protocol than ntdll's;
+     * EIO: it could not start (kernel.log says why) */
+    say("NT's executive could not start: %s", strerror(errno));
+    nt_stop("PHASE1_INITIALIZATION_FAILED", strerror(errno));
 }
 
 /* the registry on the disk before the power goes, and every file of the
@@ -1967,10 +1965,11 @@ static int sound_card_rank(int card, int *device)
     DIR *dir;
     struct dirent *e;
 
-    /* the loopback the Bluetooth driver plays headphones from is never the default */
+    /* the loopbacks are never the default: the one the Bluetooth driver plays
+     * headphones from, and the software sound cards' (winealsa's "Virtual") */
     snprintf(path, sizeof(path), "/proc/asound/card%d/id", card);
     read_line(path, line, sizeof(line));
-    if (!strcmp(line, BLUETOOTH_CARD_ID))
+    if (!strcmp(line, BLUETOOTH_CARD_ID) || !strcmp(line, "Virtual"))
         return 0;
     snprintf(path, sizeof(path), "/proc/asound/card%d", card);
     if (!(dir = opendir(path)))
@@ -2123,10 +2122,16 @@ static void restore_hives(void)
             hives_restored = 1;
         }
     }
-    /* RegBack may be from before an update the lost hives had: the update of
-     * the registry runs again (its stamp can have reached the disk) */
-    if (hives_restored)
+    /* RegBack may be from before an update the lost hives had: the stamp of
+     * the Wine its hives were made with comes back with them, and only a
+     * RegBack older than the update runs the update of the registry again.
+     * A RegBack without a stamp (made before it kept one) runs it as well:
+     * after a plain power cut that showed "Working on updates" when there
+     * was none, and put Arctic's defaults over the user's settings. */
+    if (hives_restored && copy_whole(REG_BACK "/.update-timestamp", REG_DIR "/.update-timestamp"))
         unlink(REG_DIR "/.update-timestamp");
+    else if (hives_restored)
+        chown(REG_DIR "/.update-timestamp", nt_uid, nt_gid);
 }
 
 /* once the desktop is up: these hives work */
@@ -2143,6 +2148,14 @@ static void back_up_hives(void)
             chown(back, nt_uid, nt_gid);
         else
             unlink(next);
+    }
+    /* and which Wine they were made with (restore_hives) */
+    if (!copy_whole(REG_DIR "/.update-timestamp", REG_BACK "/.update-timestamp.new") &&
+        !rename(REG_BACK "/.update-timestamp.new", REG_BACK "/.update-timestamp"))
+        chown(REG_BACK "/.update-timestamp", nt_uid, nt_gid);
+    else {
+        unlink(REG_BACK "/.update-timestamp.new");
+        unlink(REG_BACK "/.update-timestamp");
     }
     say("registry: backed up to RegBack");
 }
@@ -3324,12 +3337,45 @@ static void start_session(const char *drm_debug)
 #define HIBERFIL C_DRIVE "/hiberfil.sys"
 #define UPDATE_READY C_DRIVE "/Windows/System32/Host/Update/ready"
 
-/* a DWORD of the registry, through reg.exe while wineserver still runs */
+/* services.exe runs: NT's system part is up */
+static int services_run(void)
+{
+    DIR *proc = opendir("/proc");
+    int found = 0;
+
+    for (struct dirent *de; proc && !found && (de = readdir(proc));) {
+        char path[300], comm[32] = "";
+        FILE *f;
+
+        if (!isdigit((unsigned char)de->d_name[0]))
+            continue;
+        snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+        if (!(f = fopen(path, "re")))
+            continue;
+        if (fgets(comm, sizeof(comm), f))
+            found = !strcmp(comm, "services.exe\n");
+        fclose(f);
+    }
+    if (proc)
+        closedir(proc);
+    return found;
+}
+
+/* A DWORD of the registry, through reg.exe while NT's system part still runs.
+ * Without services.exe reg.exe would bring all of it up again, the drivers
+ * too, in the middle of a shutdown: on 2026-12-15 that moved the drive letters.
+ * There is nothing to keep asleep then either, so the answer is no. */
 static int registry_flag(const char *key, const char *value)
 {
     char *query[] = {"/usr/bin/ntloader", "reg.exe", "query", (char *)key, "/v", (char *)value, NULL};
-    char *out = capture(query, 30), *p = strstr(out, "REG_DWORD");
+    char *out, *p;
 
+    if (!services_run()) {
+        say("registry: %s is not asked for, services.exe does not run", value);
+        return 0;
+    }
+    out = capture(query, 30);
+    p = strstr(out, "REG_DWORD");
     if (!p) {
         for (char *c = out; *c; c++)
             if (*c == '\n' || *c == '\r')
@@ -3858,6 +3904,18 @@ static int wifi_power_save(int on)
  * distributions stop first and start again after, as for hibernation: their
  * disks (qemu-nbd on a file of a Windows drive) came back from a sleep with
  * I/O errors, and bash.exe with them, until the next start. */
+/* A step of going to sleep, on the disk before it is taken: a machine that
+ * stays dark with its fans on shows after the power button which one hung */
+static void sleep_step(const char *what)
+{
+    say("sleep: %s", what);
+    if (c_on_disk)
+        write_kernel_log(LOG_DIR);
+    else
+        save_logs();
+    sync();
+}
+
 static int sleep_to_memory(void)
 {
     char *redraw[] = {"/usr/bin/udevadm", "trigger", "--action=change", "--subsystem-match=drm", NULL};
@@ -3865,14 +3923,17 @@ static int sleep_to_memory(void)
     int nvidia, ok, had_lxss = lxss_pid > 0;
 
     announce("sleep");
+    /* how long each driver takes to sleep and wake, in the kernel's log */
+    write_sysfs("/sys/power/pm_print_times", "1");
     if (had_lxss) {
         kill(lxss_pid, SIGTERM);
         for (int i = 0; i < 600 && waitpid(lxss_pid, NULL, WNOHANG) == 0; i++)
             usleep(100000);
         lxss_pid = 0;
     }
-    sync();
+    sleep_step("the disks are written");
     nvidia = !write_sysfs("/proc/driver/nvidia/suspend", "suspend");
+    sleep_step(nvidia ? "NVIDIA's video memory is kept, now to memory" : "now to memory");
     ok = !write_sysfs("/sys/power/state", "mem");
     if (!ok)
         say("sleep: %s", strerror(errno));
@@ -4250,9 +4311,12 @@ int main(void)
     if (!fork()) {
         /* Bluetooth headphones: the Windows side's A2DP plays what programs
          * send to this card's first substream, its hands-free gives the second
-         * what the headset's microphone hears (the last index, out of the way) */
-        char *aloop[] = {"/usr/bin/modprobe", "snd-aloop", "index=31", "id=" BLUETOOTH_CARD_ID, "pcm_substreams=2",
-                         NULL};
+         * what the headset's microphone hears (the last index, out of the way).
+         * The second card, "Virtual", is the software sound cards' (FxSound,
+         * VB-Cable: winealsa, Wine patch 0168): one substream each, played
+         * to on one side, recorded from on the other */
+        char *aloop[] = {"/usr/bin/modprobe", "snd-aloop", "enable=1,1", "index=31,30",
+                         "id=" BLUETOOTH_CARD_ID ",Virtual", "pcm_substreams=2,8", NULL};
         run(settle, 0, hostlog, 90);
         run(aloop, 0, hostlog, 10);
         grant_power_knobs();

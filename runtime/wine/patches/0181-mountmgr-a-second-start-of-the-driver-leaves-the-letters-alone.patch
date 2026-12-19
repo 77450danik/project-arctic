@@ -1,0 +1,88 @@
+From: Project Arctic
+Subject: mountmgr.sys: A second start of the driver leaves the letters alone.
+
+2026-12-15: D:, E: and F: came back as G:, H: and I: after a restart.
+services.exe had been killed a day before. At the end of the session
+arctic-init asked the registry something through reg.exe, which brought NT's
+system part up again, this driver with it. The links d:, e:, f: of its first
+run were still there; create_drive_devices() took them for drives set up by
+hand, with no volume behind them, and wrote their paths
+(/run/arctic/drives/sdc4) over the disks' identities in MountedDevices. The
+disks then came with their letters taken and were given the next ones, for
+good.
+
+A link to a disk the host mounted is now dropped at the start of the driver:
+the volume's record brings it back with the letter it owns. A path of the host
+left in MountedDevices owns no letter and goes.
+---
+--- a/dlls/mountmgr.sys/device.c
++++ b/dlls/mountmgr.sys/device.c
+@@ -1131,6 +1131,19 @@
+         dosdev[0] = 'a' + i;
+         dosdev[2] = 0;
+         if (MOUNTMGR_CALL( get_dosdev_symlink, &params )) continue;
++        /* Arctic: a link to a disk the host mounted is left from this driver's
++         * last run (services.exe ended and was started again). Its volume comes
++         * with its record and by its identity; taken for a drive of its own it
++         * kept the letter from its disk and put the path in MountedDevices. */
++        if (!strncmp( link, "/run/arctic/drives/", sizeof("/run/arctic/drives/") - 1 ))
++        {
++            struct set_dosdev_symlink_params unset = { dosdev, NULL };
++
++            MOUNTMGR_CALL( set_dosdev_symlink, &unset );
++            dosdev[2] = ':';
++            MOUNTMGR_CALL( set_dosdev_symlink, &unset );
++            continue;
++        }
+         dosdev[2] = ':';
+         params.dest = unix_dev;
+         params.size = sizeof(unix_dev);
+--- a/dlls/mountmgr.sys/mountmgr.c
++++ b/dlls/mountmgr.sys/mountmgr.c
+@@ -152,6 +152,38 @@
+     RegFlushKey( mount_key );
+ }
+ 
++/* Arctic: a letter whose owner is a path of the host (/run/arctic/drives/sdc4)
++ * has none: the names of disks change from start to start. A second run of the
++ * driver in one session wrote such values over the disks' own. */
++static void forget_host_paths(void)
++{
++    static const char host[] = "/run/arctic/drives/";
++    WCHAR name[64], link[] = L"\\DosDevices\\A:";
++    BYTE data[MAX_UNIQUE_ID];
++    DWORD index, name_len, size, type;
++    unsigned int paths = 0;
++    int letter;
++    LONG ret;
++
++    for (index = 0;; index++)
++    {
++        name_len = ARRAY_SIZE(name);
++        size = sizeof(data);
++        ret = RegEnumValueW( mount_key, index, name, &name_len, NULL, &type, data, &size );
++        if (ret == ERROR_NO_MORE_ITEMS) break;
++        if (ret || type != REG_BINARY || (letter = letter_of_value( name )) < 0) continue;
++        if (size >= sizeof(host) && !memcmp( data, host, sizeof(host) - 1 )) paths |= 1u << letter;
++    }
++    if (!paths) return;
++    for (letter = 0; letter < 26; letter++)
++    {
++        if (!(paths & (1u << letter))) continue;
++        link[12] = 'A' + letter;
++        RegDeleteValueW( mount_key, link );
++    }
++    RegFlushKey( mount_key );
++}
++
+ /* The letters kept before MountedDevices kept them. That key is left as it is:
+  * going back to the previous update reads it. Only the GPT partitions come
+  * over: the others there are sticks, which keep no letter any more. */
+@@ -798,6 +830,7 @@
+     /* kept from one start to the next, as Windows keeps it */
+     RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"System\\MountedDevices", 0, NULL,
+                      REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &mount_key, NULL );
++    forget_host_paths();
+     import_old_drive_letters();
+ 
+     if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"HARDWARE\\DEVICEMAP\\Scsi", 0, NULL, REG_OPTION_VOLATILE,

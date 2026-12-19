@@ -158,17 +158,19 @@ diff --git a/common/menu.c b/common/menu.c
 index fc8571a..5505092 100644
 --- a/common/menu.c
 +++ b/common/menu.c
-@@ -4,6 +4,9 @@
+@@ -4,6 +4,11 @@
  #include <stdnoreturn.h>
  #include <config.h>
  #include <menu.h>
 +
-+/* how long a key held since power-on has to show up */
-+#define ARCTIC_HELD_KEY_MS 30
++/* how long a key held since power-on has to show up: the firmware passes a
++ * held key on as its repeats, 10 to 30 a second, after the first; 30 ms
++ * missed them on an MSI laptop, so the menu never opened */
++#define ARCTIC_HELD_KEY_MS 400
  #include <lib/bli.h>
  #include <lib/print.h>
  #include <lib/misc.h>
-@@ -16,6 +19,7 @@
+@@ -16,6 +21,7 @@
  #include <lib/gterm.h>
  #include <lib/getchar.h>
  #include <lib/uri.h>
@@ -176,7 +178,7 @@ index fc8571a..5505092 100644
  #include <mm/pmm.h>
  #include <drivers/vbe.h>
  #include <drivers/vga_textmode.h>
-@@ -2000,7 +2004,16 @@ noreturn void _menu(bool first_run) {
+@@ -2000,7 +2006,16 @@ noreturn void _menu(bool first_run) {
              // Selecting a directory is not an error; it just cannot be booted.
              skip_timeout = true;
          } else if (!timeout_ms) {
