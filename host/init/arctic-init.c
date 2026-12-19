@@ -3916,11 +3916,43 @@ static void sleep_step(const char *what)
     sync();
 }
 
+/* Between NVIDIA's suspend and the sleep nothing may wait for a file: a
+ * program that touches video memory is held until NVIDIA resumes, and when it
+ * holds a lock of C: (a write from a mapped buffer), whoever writes there
+ * waits for it. On 2026-12-15 arctic-init did, twice: its log was never
+ * written, the machine stayed on with a dark screen, and only the power
+ * button helped. The guard is for what else may hang there: 25 s awake (the
+ * clock stands still in the sleep) and NVIDIA resumes, which lets everything
+ * go; the kernel's log then has the tasks that were stuck. */
+#define SLEEP_GUARD_S 25
+
+static pid_t sleep_guard(void)
+{
+    pid_t pid = fork();
+
+    if (!pid) {
+        struct timespec until;
+        static const char text[] = "<4>arctic-init: sleep: not reached in 25 s, NVIDIA resumes; the tasks that wait:";
+
+        clock_gettime(CLOCK_MONOTONIC, &until);
+        until.tv_sec += SLEEP_GUARD_S;
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) == EINTR)
+            ;
+        if (kmsg >= 0)
+            write(kmsg, text, sizeof(text) - 1);
+        write_sysfs("/proc/sysrq-trigger", "w");
+        write_sysfs("/proc/driver/nvidia/suspend", "resume");
+        _exit(0);
+    }
+    return pid;
+}
+
 static int sleep_to_memory(void)
 {
     char *redraw[] = {"/usr/bin/udevadm", "trigger", "--action=change", "--subsystem-match=drm", NULL};
     char *lxss[] = {"/usr/bin/arctic-lxss", NULL};
-    int nvidia, ok, had_lxss = lxss_pid > 0;
+    int nvidia, ok, error = 0, had_lxss = lxss_pid > 0;
+    pid_t guard;
 
     announce("sleep");
     /* how long each driver takes to sleep and wake, in the kernel's log */
@@ -3931,14 +3963,26 @@ static int sleep_to_memory(void)
             usleep(100000);
         lxss_pid = 0;
     }
-    sleep_step("the disks are written");
+    /* the kernel would write the disks again after NVIDIA's suspend */
+    write_sysfs("/sys/power/sync_on_suspend", "0");
+    sleep_step("the disks are written, now to memory");
+    guard = sleep_guard();
     nvidia = !write_sysfs("/proc/driver/nvidia/suspend", "suspend");
-    sleep_step(nvidia ? "NVIDIA's video memory is kept, now to memory" : "now to memory");
+    if (nvidia && kmsg >= 0) {
+        static const char text[] = "<5>arctic-init: sleep: NVIDIA's video memory is kept";
+        write(kmsg, text, sizeof(text) - 1);
+    }
     ok = !write_sysfs("/sys/power/state", "mem");
     if (!ok)
-        say("sleep: %s", strerror(errno));
+        error = errno;
     if (nvidia)
         write_sysfs("/proc/driver/nvidia/suspend", "resume");
+    if (guard > 0) {
+        kill(guard, SIGKILL);
+        waitpid(guard, NULL, 0);
+    }
+    if (!ok)
+        say("sleep: %s", strerror(error));
     announce("sleep: awake");
     set_clock();
     sync_time();

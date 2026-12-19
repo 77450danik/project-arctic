@@ -26,6 +26,7 @@ PORT = 4461
 parser = argparse.ArgumentParser()
 parser.add_argument("--iso", default=os.path.join(ROOT, "out", "arctic-local.iso"))
 parser.add_argument("--append", default="")
+parser.add_argument("--kernel", help="a vmlinuz to boot in place of the image's (with --append)")
 parser.add_argument("--after", type=int, default=60, help="seconds to let it boot first")
 parser.add_argument("--keep", action="store_true")
 parser.add_argument("--attach", action="store_true", help="the VM a --keep run left: its console, no boot")
@@ -73,7 +74,7 @@ if args.append:
     os.makedirs(kdir, exist_ok=True)
     subprocess.run(["C:/Program Files/7-Zip/7z.exe", "e", "-y", "-bso0", "-o" + kdir, args.iso,
                     "arctic/vmlinuz", "arctic/initrd.img"], check=True)
-    cmd += ["-kernel", os.path.join(kdir, "vmlinuz"), "-initrd", os.path.join(kdir, "initrd.img"),
+    cmd += ["-kernel", args.kernel or os.path.join(kdir, "vmlinuz"), "-initrd", os.path.join(kdir, "initrd.img"),
             "-append", "console=ttyS0,115200 loglevel=6 arctic.dev=1 " + args.append]
 vm = None
 if not args.attach:
