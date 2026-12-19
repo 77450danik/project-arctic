@@ -700,8 +700,7 @@ static void paint_search( HDC hdc )
         InflateRect( &inner, -1, -1 );
         fill_round_rect( hdc, &inner, radius - 1, RGB( 0, 0, 0 ), 0x60 );
     }
-    draw_glyph( hdc, GLYPH_SEARCH, box->rect.left + px( 14 ), (box->rect.top + box->rect.bottom - GLYPH) / 2, GLYPH,
-                pal.ink, 255 );
+    draw_search_lens( hdc, box->rect.left + px( 12 ), (box->rect.top + box->rect.bottom - px( 19 )) / 2, 18.5f, pal.ink );
     SetRect( &text, box->rect.left + px( 14 ) + GLYPH + px( 10 ), box->rect.top, box->rect.right - px( 16 ),
              box->rect.bottom );
     if (search[0])

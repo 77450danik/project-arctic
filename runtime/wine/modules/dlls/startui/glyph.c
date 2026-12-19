@@ -135,10 +135,12 @@ static const struct stroke chevron_right[] = { { LINE, 6, 3, 11, 8 }, { LINE, 11
 static const struct stroke chevron_left[] = { { LINE, 10, 3, 5, 8 }, { LINE, 5, 8, 10, 13 }, { END } };
 static const struct stroke chevron_down[] = { { LINE, 3, 6, 8, 11 }, { LINE, 8, 11, 13, 6 }, { END } };
 
+/* Search: the outline of Fluent UI System Icons (ic_fluent_search_16_regular,
+ * MIT), which is the one of Windows 11 */
 static const struct stroke search[] =
 {
-    { ARC, 6.5f, 6.5f, 4.8f, -180, 180 },
-    { LINE, 10, 10, 14.8f, 14.8f },
+    { ARC, 7.5f, 7.5f, 5, -180, 180 },
+    { LINE, 11.37f, 11.37f, 14.5f, 14.5f },
     { END },
 };
 
@@ -356,6 +358,46 @@ void draw_glyph( HDC hdc, enum glyph glyph, int x, int y, int size, COLORREF col
         }
     }
     blend_bits( hdc, x, y, size, size, pixels );
+    free( pixels );
+}
+
+/* The lens of Windows 11's search boxes, bolder than the glyph Search: Fluent
+ * UI System Icons' ic_fluent_search_20_filled (MIT), in its 20 units. Of the
+ * open ones it is the nearest to a screenshot of 23H2, drawn 18.5 wide there
+ * (2026-12-19). size is at 96 DPI. */
+void draw_search_lens( HDC hdc, int x, int y, float size, COLORREF color )
+{
+    enum { SAMPLES = 8 };
+    static const float centre = 9.5f, ring = 5.75f, from = 13.57f, to = 17.5f, half = 0.75f;
+    float pixels_wide = size * GetDpiForSystem() / 96, unit = 20 / pixels_wide;
+    int side = (int)ceilf( pixels_wide );
+    UINT32 *pixels;
+
+    if (side <= 0 || !(pixels = malloc( side * side * sizeof(*pixels) ))) return;
+    for (int row = 0; row < side; row++)
+    {
+        for (int col = 0; col < side; col++)
+        {
+            int hits = 0;
+            UINT32 a;
+
+            for (int j = 0; j < SAMPLES; j++)
+            {
+                for (int i = 0; i < SAMPLES; i++)
+                {
+                    float u = (col + (i + 0.5f) / SAMPLES) * unit, v = (row + (j + 0.5f) / SAMPLES) * unit;
+                    float d = sqrtf( (u - centre) * (u - centre) + (v - centre) * (v - centre) );
+                    float t = min( max( (u + v) / 2, from ), to );  /* along the handle, at 45 degrees */
+
+                    if (fabsf( d - ring ) <= half || (u - t) * (u - t) + (v - t) * (v - t) <= half * half) hits++;
+                }
+            }
+            a = hits * 255 / (SAMPLES * SAMPLES);
+            pixels[row * side + col] = (a << 24) | ((GetRValue( color ) * a / 255) << 16) |
+                                       ((GetGValue( color ) * a / 255) << 8) | (GetBValue( color ) * a / 255);
+        }
+    }
+    blend_bits( hdc, x, y, side, side, pixels );
     free( pixels );
 }
 

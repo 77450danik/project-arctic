@@ -369,7 +369,7 @@ static void paint_box( HDC hdc )
         InflateRect( &inner, -1, -1 );
         fill_round_rect( hdc, &inner, radius - 1, RGB( 0, 0, 0 ), 0x60 );
     }
-    draw_glyph( hdc, GLYPH_SEARCH, x, (box->top + box->bottom - GLYPH) / 2, GLYPH, pal.ink, 255 );
+    draw_search_lens( hdc, x - px( 2 ), (box->top + box->bottom - px( 19 )) / 2, 18.5f, pal.ink );
     x += GLYPH + px( 12 );
     SetRect( &r, x, box->top, box->right - px( 16 ), box->bottom );
     if (text[0]) paint_text( hdc, text, &r, font_box, pal.text, DT_LEFT );

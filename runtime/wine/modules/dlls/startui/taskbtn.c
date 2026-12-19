@@ -9,7 +9,9 @@
  * active one. HKCU\Software\Arctic\Taskbar: ButtonStyle (0 Windows 10, 1
  * Windows 11), Alignment (0 left, 1 centre), StartImage (a file, or empty).
  *
- * A picture for the Start button is drawn as it is, no larger than the
+ * The Start button shows the four panes of Windows 10X, drawn here at any
+ * scale (runtime/art/start has them as files: tools/make-start-logo.py), or a
+ * picture of the user's. That one is drawn as it is, no larger than the
  * button is high; as for Classic Shell, one taller than wide may hold the
  * normal, hot and pressed states, stacked.
  *
@@ -21,6 +23,7 @@
 
 #define COBJMACROS
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -186,7 +189,7 @@ void WINAPI ArcticTaskbarPaintButton( HDC hdc, const RECT *button, DWORD flags )
 
 static struct
 {
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH];  /* empty: the logo */
     int height;           /* of the button it was made for */
     int width, frame;     /* of a state */
     int frames;
@@ -277,6 +280,84 @@ static BOOL decode_start_image( const WCHAR *path, int button_height )
     return done;
 }
 
+/* The logo: four panes seen a little from the left, each lit from its top
+ * left corner. Lengths are in widths of the logo, from its left edge and from
+ * its middle; a colour is its value there and how it changes to the right and
+ * down. Fitted to the user's picture of it (2026-12-19). */
+#define LOGO_SPLIT   0.4229f  /* the middle of the gap between left and right */
+#define LOGO_GAP     0.0555f
+#define LOGO_LEFT    0.3533f  /* half the height at the left edge */
+#define LOGO_RIGHT   0.4913f  /* and at the right one */
+#define LOGO_CORNER  0.022f
+
+static const float logo_colors[4][3][3] =
+{
+    { { 41, -34.2f, -30.8f }, { 160, -50.1f, -44.5f }, { 230, -27.2f, -24.9f } },
+    { { 96, -40.8f, -28.1f }, { 232, -48.7f, -33.6f }, { 262, -22.8f, -15.1f } },
+    { { 27, -21.7f, -37.3f }, { 142, -46.5f, -79.1f }, { 221, -28.4f, -46.4f } },
+    { { 69, -36.5f, -24.9f }, { 201, -53.9f, -36.8f }, { 253, -30.0f, -20.5f } },
+};
+
+/* whether a point is in a pane between two upright edges and two others,
+ * given by their heights at the left and at the right, its corners rounded */
+static BOOL in_pane( float x, float y, const float *pane, float radius )
+{
+    float left = pane[0] + radius, right = pane[1] - radius, width = pane[1] - pane[0];
+    float t = (min( max( x, left ), right ) - pane[0]) / width;
+    float top = pane[2] + (pane[3] - pane[2]) * t + radius, bottom = pane[4] + (pane[5] - pane[4]) * t - radius;
+    float dx = x - min( max( x, left ), right ), dy = y - min( max( y, top ), bottom );
+
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+static BOOL draw_start_logo( int size )
+{
+    enum { SAMPLES = 8 };
+    int width = size * 7 / 8, x0 = (size - width) / 2;
+    /* whole pixels between the panes: the gap stays sharp at every scale */
+    int gap = max( 1, (int)lroundf( LOGO_GAP * width ) );
+    int gap_x = x0 + (int)lroundf( LOGO_SPLIT * width - gap / 2.0f ), gap_y = (size - gap) / 2;
+    float cy = gap_y + gap / 2.0f, slope = LOGO_RIGHT - LOGO_LEFT, radius = LOGO_CORNER * width;
+    float at_gap[2] = { LOGO_LEFT * width + slope * (gap_x - x0), LOGO_LEFT * width + slope * (gap_x + gap - x0) };
+    float tall[2] = { LOGO_LEFT * width, LOGO_RIGHT * width };
+    const float panes[4][6] =
+    {
+        { x0, gap_x, cy - tall[0], cy - at_gap[0], gap_y, gap_y },
+        { gap_x + gap, x0 + width, cy - at_gap[1], cy - tall[1], gap_y, gap_y },
+        { x0, gap_x, gap_y + gap, gap_y + gap, cy + tall[0], cy + at_gap[0] },
+        { gap_x + gap, x0 + width, gap_y + gap, gap_y + gap, cy + at_gap[1], cy + tall[1] },
+    };
+    UINT32 *pixels;
+
+    if (size <= 0 || !(pixels = calloc( size * size, sizeof(*pixels) ))) return FALSE;
+    for (int y = 0; y < size; y++)
+    {
+        for (int x = 0; x < size; x++)
+        {
+            int pane = (x >= gap_x + gap) + 2 * (y >= gap_y + gap), hits = 0;
+            float u = (x + 0.5f - x0) / width, v = (y + 0.5f - cy) / width, alpha;
+
+            for (int j = 0; j < SAMPLES; j++)
+                for (int i = 0; i < SAMPLES; i++)
+                    hits += in_pane( x + (i + 0.5f) / SAMPLES, y + (j + 0.5f) / SAMPLES, panes[pane], radius );
+            if (!hits) continue;
+            alpha = (float)hits / (SAMPLES * SAMPLES);
+            pixels[y * size + x] = (UINT32)lroundf( alpha * 255 ) << 24;
+            for (int c = 0; c < 3; c++)
+            {
+                const float *plane = logo_colors[pane][c];
+                float value = min( max( plane[0] + plane[1] * u + plane[2] * v, 0.0f ), 255.0f );
+
+                pixels[y * size + x] |= (UINT32)lroundf( alpha * value ) << (16 - 8 * c);
+            }
+        }
+    }
+    start_image.pixels = pixels;
+    start_image.width = start_image.frame = size;
+    start_image.frames = 1;
+    return TRUE;
+}
+
 /* what the registry says now, read once per button height and file */
 static BOOL load_start_image( int height )
 {
@@ -285,19 +366,15 @@ static BOOL load_start_image( int height )
 
     if (height <= 0) return FALSE;
     RegGetValueW( HKEY_CURRENT_USER, REG_KEY, L"StartImage", RRF_RT_REG_SZ, NULL, path, &size );
-    if (!path[0])
-    {
-        free( start_image.pixels );
-        memset( &start_image, 0, sizeof(start_image) );
-        return FALSE;
-    }
     if (height == start_image.height && !lstrcmpiW( path, start_image.path )) return start_image.pixels != NULL;
 
     free( start_image.pixels );
     memset( &start_image, 0, sizeof(start_image) );
     lstrcpynW( start_image.path, path, ARRAY_SIZE(start_image.path) );
     start_image.height = height;
-    return decode_start_image( path, height );
+    /* 24 in the buttons of Windows 11, as the programs' icons, 20 in lower ones */
+    if (path[0] && decode_start_image( path, height )) return TRUE;
+    return draw_start_logo( min( px( height >= px( 44 ) ? 24 : 20 ), height ) );
 }
 
 BOOL WINAPI ArcticStartButtonImageSize( int height, SIZE *size )

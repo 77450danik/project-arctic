@@ -504,6 +504,7 @@ enum glyph
 int px( int n );
 HFONT shell_font( int height, int weight );
 void draw_glyph( HDC hdc, enum glyph glyph, int x, int y, int size, COLORREF color, BYTE alpha );
+void draw_search_lens( HDC hdc, int x, int y, float size, COLORREF color );
 void fill_alpha( HDC hdc, const RECT *rect, COLORREF color, BYTE alpha );
 void fill_round_rect( HDC hdc, const RECT *rect, float radius, COLORREF color, BYTE alpha );
 void blend_bits( HDC hdc, int x, int y, int width, int height, const UINT32 *pixels );

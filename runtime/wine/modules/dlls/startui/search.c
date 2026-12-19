@@ -121,9 +121,10 @@ int WINAPI ArcticSearchWidth(void)
     case SEARCH_ICON:
         return px( win11 ? 44 : 48 );
     case SEARCH_ICON_LABEL:
-        return px( 12 + 20 + 8 + 14 ) + text_width( search_button, load_string( IDS_SEARCH_BOX ) );
+        /* the same field, only shorter */
+        return max( px( 164 ), px( 4 + 38 + 16 + 4 ) + text_width( search_button, load_string( IDS_SEARCH_BOX ) ) );
     case SEARCH_BOX:
-        return px( win11 ? 216 : 344 );
+        return px( win11 ? 228 : 344 );
     default:
         return 0;
     }
@@ -280,11 +281,14 @@ static void paint_search(void)
     if (!(mem = paint_begin( search_button, &ps, &p, &bitmap, &old ))) return;
     GetClientRect( search_button, &client );
 
-    if (mode == SEARCH_BOX && win11)
+    if (win11 && mode != SEARCH_ICON)
     {
-        /* a pill, lit under the pointer, round at its ends */
-        int height = min( (int)client.bottom - px( 12 ), px( 36 ) );
+        /* Windows 11's field, measured on a screenshot of 23H2: 32 high,
+         * round at its ends, the lens 9 from its left and the text 38; over a
+         * light taskbar nearly white, its edge darker below */
+        int height = min( (int)client.bottom - px( 8 ), px( 32 ) );
         float radius = height / 2.0f;
+        BOOL lit = search_hot || open;
         RECT inner;
 
         SetRect( &r, px( 4 ), (client.bottom - height) / 2, client.right - px( 4 ), (client.bottom + height) / 2 );
@@ -292,17 +296,18 @@ static void paint_search(void)
         InflateRect( &inner, -1, -1 );
         if (p.light)
         {
-            fill_round_rect( mem, &r, radius, RGB( 0xd9, 0xd9, 0xd9 ), 255 );
-            fill_round_rect( mem, &inner, radius - 1, search_hot || open ? RGB( 0xff, 0xff, 0xff ) : RGB( 0xf9, 0xf9, 0xf9 ), 255 );
+            RECT edge = r;
+
+            edge.bottom--;
+            fill_round_rect( mem, &r, radius, RGB( 0xbf, 0xbf, 0xbf ), 255 );
+            fill_round_rect( mem, &edge, radius - 0.5f, RGB( 0xdc, 0xdc, 0xdc ), 255 );
+            fill_round_rect( mem, &inner, radius - 1, lit ? RGB( 0xff, 0xff, 0xff ) : RGB( 0xf9, 0xf9, 0xf9 ), 255 );
         }
-        else
-        {
-            fill_round_rect( mem, &r, radius, p.ink, 0x1e );
-            fill_round_rect( mem, &inner, radius - 1, RGB( 0x2c, 0x2c, 0x2c ), search_hot || open ? 0xf0 : 0xd8 );
-        }
-        draw_glyph( mem, GLYPH_SEARCH, r.left + px( 14 ), (r.top + r.bottom - px( 16 )) / 2, px( 16 ), p.ink, 255 );
-        SetRect( &text, r.left + px( 14 + 16 + 10 ), r.top, r.right - px( 14 ), r.bottom );
-        paint_text( mem, load_string( IDS_SEARCH_BOX ), &text, box_font(), p.dim, DT_LEFT );
+        else fill_round_rect( mem, &r, radius, p.ink, lit ? 0x18 : 0x0f );
+        draw_search_lens( mem, r.left + px( 9 ), r.top + (height - px( 19 )) / 2, 18.5f, p.ink );
+        SetRect( &text, r.left + px( 38 ), r.top, r.right - px( 12 ), r.bottom );
+        paint_text( mem, load_string( IDS_SEARCH_BOX ), &text, box_font(),
+                    p.light ? p.dim : RGB( 0xcc, 0xcc, 0xcc ), DT_LEFT );
         if (p.light)
         {
             InflateRect( &inner, -(int)radius / 2, -1 );
@@ -331,17 +336,10 @@ static void paint_search(void)
             if (win11) ArcticTaskbarPaintButton( mem, &client, flags );
             else fill_alpha( mem, &client, p.ink, search_down ? 0x14 : 0x20 );
         }
-        if (mode == SEARCH_ICON_LABEL)
-        {
-            draw_glyph( mem, GLYPH_SEARCH, px( 12 ), (client.bottom - px( 20 )) / 2, px( 20 ), p.ink, 255 );
-            SetRect( &text, px( 12 + 20 + 8 ), 0, client.right - px( 4 ), client.bottom );
-            paint_text( mem, load_string( IDS_SEARCH_BOX ), &text, box_font(), p.text, DT_LEFT );
-        }
-        else
-        {
-            int size = px( win11 ? 20 : 16 );
-            draw_glyph( mem, GLYPH_SEARCH, (client.right - size) / 2, (client.bottom - size) / 2, size, p.ink, 255 );
-        }
+        if (win11) draw_search_lens( mem, (client.right - px( 24 )) / 2 + px( 1 ), (client.bottom - px( 24 )) / 2 + px( 1 ),
+                                     24, p.ink );
+        else draw_glyph( mem, GLYPH_SEARCH, (client.right - px( 16 )) / 2, (client.bottom - px( 16 )) / 2, px( 16 ),
+                         p.ink, 255 );
     }
     paint_end( search_button, &ps, mem, bitmap, old );
 }

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="p0" gradientUnits="userSpaceOnUse" x1="23.79" y1="49.88" x2="99.41" y2="117.05"><stop offset="0" stop-color="#33aeee"/><stop offset="1" stop-color="#1e90dd"/></linearGradient>
+<linearGradient id="p1" gradientUnits="userSpaceOnUse" x1="123.80" y1="36.39" x2="236.80" y2="114.35"><stop offset="0" stop-color="#58deff"/><stop offset="1" stop-color="#39baf0"/></linearGradient>
+<linearGradient id="p2" gradientUnits="userSpaceOnUse" x1="35.05" y1="130.84" x2="87.84" y2="220.65"><stop offset="0" stop-color="#1989da"/><stop offset="1" stop-color="#055ec1"/></linearGradient>
+<linearGradient id="p3" gradientUnits="userSpaceOnUse" x1="119.96" y1="141.94" x2="240.62" y2="224.32"><stop offset="0" stop-color="#33aeee"/><stop offset="1" stop-color="#1683d6"/></linearGradient>
+</defs>
+<path d="M20.93 53.11 L99.59 42.25 L99.59 116.86 L20.93 116.86 Z" fill="url(#p0)" stroke="url(#p0)" stroke-width="9.86" stroke-linejoin="round"/>
+<path d="M121.87 39.18 L235.07 23.56 L235.07 116.86 L121.87 116.86 Z" fill="url(#p1)" stroke="url(#p1)" stroke-width="9.86" stroke-linejoin="round"/>
+<path d="M20.93 139.14 L99.59 139.14 L99.59 213.75 L20.93 202.89 Z" fill="url(#p2)" stroke="url(#p2)" stroke-width="9.86" stroke-linejoin="round"/>
+<path d="M121.87 139.14 L235.07 139.14 L235.07 232.44 L121.87 216.82 Z" fill="url(#p3)" stroke="url(#p3)" stroke-width="9.86" stroke-linejoin="round"/>
+</svg>
