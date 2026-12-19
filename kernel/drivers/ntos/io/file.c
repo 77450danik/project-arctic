@@ -228,6 +228,16 @@ static struct object *create_file( struct nt_fd *root, const char *nameptr, data
     fd = open_fd( root, name, nt_name, flags | O_NONBLOCK, &mode, access, sharing, options );
     if (!fd) goto done;
 
+    /* a new file with its own access list (any other may have been there before) */
+    if (sd && create == FILE_CREATE)
+    {
+        int unix_fd = get_unix_fd( fd );
+        struct nt_stat st;
+
+        if (unix_fd == -1) clear_error();
+        else if (!nt_fstat( unix_fd, &st )) store_dacl( unix_fd, sd, st.st_mode, st.st_uid );
+    }
+
     if (S_ISDIR(mode))
         obj = create_dir_obj( fd, access, mode );
     else if (S_ISCHR(mode) && is_serial_fd( fd ))
@@ -343,6 +353,98 @@ struct security_descriptor *mode_to_sd( mode_t mode, const struct sid *user, con
     return sd;
 }
 
+/* Arctic: the access list as it was given. The permissions of a file are its
+ * Unix mode, which knows the owner and everyone: a list that names others
+ * (Administrators) came back as another one, and programs that check what
+ * they set gave up (G HUB's installer: "Unable to safely run this program").
+ * The list is kept beside the file, with the mode it became and the owner; it
+ * counts as long as both are the same. Access is still decided by the mode. */
+#define XATTR_DACL "user.NTDACL"
+#define DACL_VERSION 1
+#define DACL_MODE    (S_IRWXU | S_IRWXG | S_IRWXO)
+#define DACL_MAX     4000
+/* inherited or not is part of the list: PROTECTED keeps the parent's out */
+#define DACL_CONTROL (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED)
+
+struct stored_dacl
+{
+    unsigned int version;
+    unsigned int mode;
+    unsigned int uid;
+    unsigned int control; /* DACL_CONTROL's bits of the descriptor */
+    unsigned int size;    /* of the struct acl that follows */
+};
+
+/* before the mode is set: without the right to write, the attribute cannot be */
+void store_dacl( int unix_fd, const struct security_descriptor *sd, mode_t mode, uid_t uid )
+{
+    struct stored_dacl *stored;
+    struct ace *ace;
+    unsigned int i;
+    int present;
+    const struct acl *dacl = sd_get_dacl( sd, &present );
+
+    if (!present || !dacl || sd->dacl_len > DACL_MAX)
+    {
+        nt_fremovexattr( unix_fd, XATTR_DACL );
+        return;
+    }
+    if (!(stored = mem_alloc( sizeof(*stored) + sd->dacl_len )))
+    {
+        clear_error();
+        return;
+    }
+    stored->version = DACL_VERSION;
+    stored->mode    = mode & DACL_MODE;
+    stored->uid     = uid;
+    stored->control = sd->control & DACL_CONTROL;
+    stored->size    = sd->dacl_len;
+    memcpy( stored + 1, dacl, sd->dacl_len );
+    /* GENERIC_ALL and the like are a file's own rights once they are set; what
+     * only its children get stays as it is */
+    ace = (struct ace *)((struct acl *)(stored + 1) + 1);
+    for (i = 0; i < dacl->count; i++, ace = ace_next( ace ))
+        if ((ace->type == ACCESS_ALLOWED_ACE_TYPE || ace->type == ACCESS_DENIED_ACE_TYPE) &&
+            !(ace->flags & INHERIT_ONLY_ACE))
+            ace->mask = map_access( ace->mask, &file_type.mapping );
+    /* a file system without attributes keeps the mode alone, as before */
+    nt_fsetxattr( unix_fd, XATTR_DACL, stored, sizeof(*stored) + sd->dacl_len, 0 );
+    nt_free( stored );
+}
+
+/* the security of a file: the list it was given, or else what its mode says */
+struct security_descriptor *load_sd( int unix_fd, const struct nt_stat *st )
+{
+    const struct sid *user = security_unix_uid_to_sid( st->st_uid );
+    const struct sid *group = token_get_primary_group( nt_current->process->token );
+    struct security_descriptor *sd = NULL;
+    struct stored_dacl *stored;
+    nt_ssize_t len;
+    char *ptr;
+
+    if ((stored = mem_alloc( sizeof(*stored) + DACL_MAX )))
+    {
+        len = nt_fgetxattr( unix_fd, XATTR_DACL, stored, sizeof(*stored) + DACL_MAX );
+        if (len > (nt_ssize_t)sizeof(*stored) && stored->version == DACL_VERSION &&
+            stored->size == len - sizeof(*stored) && stored->mode == (st->st_mode & DACL_MODE) &&
+            stored->uid == st->st_uid && acl_is_valid( (struct acl *)(stored + 1), stored->size ) &&
+            (sd = mem_alloc( sizeof(*sd) + sid_len( user ) + sid_len( group ) + stored->size )))
+        {
+            sd->control   = SE_DACL_PRESENT | (stored->control & DACL_CONTROL);
+            sd->owner_len = sid_len( user );
+            sd->group_len = sid_len( group );
+            sd->sacl_len  = 0;
+            sd->dacl_len  = stored->size;
+            ptr = mem_append( sd + 1, user, sd->owner_len );
+            ptr = mem_append( ptr, group, sd->group_len );
+            memcpy( ptr, stored + 1, stored->size );
+        }
+        nt_free( stored );
+    }
+    else clear_error();
+    return sd ? sd : mode_to_sd( st->st_mode, user, group );
+}
+
 static struct security_descriptor *file_get_sd( struct object *obj )
 {
     struct nt_file *file = (struct nt_file *)obj;
@@ -362,10 +464,7 @@ static struct security_descriptor *file_get_sd( struct object *obj )
         (st.st_uid == file->uid))
         return obj->sd;
 
-    sd = mode_to_sd( st.st_mode,
-                     security_unix_uid_to_sid( st.st_uid ),
-                     token_get_primary_group( nt_current->process->token ));
-    if (!sd) return obj->sd;
+    if (!(sd = load_sd( unix_fd, &st ))) return obj->sd;
 
     file->mode = st.st_mode;
     file->uid = st.st_uid;
@@ -493,6 +592,8 @@ static int file_set_sd( struct object *obj, const struct security_descriptor *sd
         /* keep the bits that we don't map to access rights in the ACL */
         mode = st.st_mode & (S_ISUID|S_ISGID|S_ISVTX);
         mode |= sd_to_mode( sd, owner );
+        store_dacl( unix_fd, sd, mode, st.st_uid );
+        file->uid = ~(uid_t)0;  /* read again by the next file_get_sd */
 
         if (((st.st_mode ^ mode) & (S_IRWXU|S_IRWXG|S_IRWXO)) && nt_fchmod( unix_fd, mode ) == -1)
         {

@@ -310,10 +310,7 @@ static struct security_descriptor *dir_get_sd( struct object *obj )
         (st.st_uid == dir->uid))
         return obj->sd;
 
-    sd = mode_to_sd( st.st_mode,
-                     security_unix_uid_to_sid( st.st_uid ),
-                     token_get_primary_group( nt_current->process->token ));
-    if (!sd) return obj->sd;
+    if (!(sd = load_sd( unix_fd, &st ))) return obj->sd;
 
     dir->mode = st.st_mode;
     dir->uid = st.st_uid;
@@ -360,6 +357,8 @@ static int dir_set_sd( struct object *obj, const struct security_descriptor *sd,
         /* keep the bits that we don't map to access rights in the ACL */
         mode = st.st_mode & (S_ISUID|S_ISGID|S_ISVTX);
         mode |= sd_to_mode( sd, owner );
+        store_dacl( unix_fd, sd, mode, st.st_uid );
+        dir->uid = ~(uid_t)0;  /* read again by the next dir_get_sd */
 
         if (((st.st_mode ^ mode) & (S_IRWXU|S_IRWXG|S_IRWXO)) && nt_fchmod( unix_fd, mode ) == -1)
         {

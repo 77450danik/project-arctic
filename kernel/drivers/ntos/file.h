@@ -159,6 +159,8 @@ extern struct nt_file *create_file_for_fd_obj( struct nt_fd *fd, unsigned int ac
 extern void file_set_error(void);
 extern struct security_descriptor *mode_to_sd( mode_t mode, const struct sid *user, const struct sid *group );
 extern mode_t sd_to_mode( const struct security_descriptor *sd, const struct sid *owner );
+extern void store_dacl( int unix_fd, const struct security_descriptor *sd, mode_t mode, uid_t uid );
+extern struct security_descriptor *load_sd( int unix_fd, const struct nt_stat *st );
 extern int is_file_executable( const char *name );
 
 /* file mapping functions */

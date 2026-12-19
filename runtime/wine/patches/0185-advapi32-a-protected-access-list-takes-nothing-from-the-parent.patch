@@ -1,0 +1,66 @@
+From: Arctic <arctic@localhost>
+Subject: [PATCH] advapi32: A protected access list takes nothing from the parent.
+
+SetSecurityInfo asked the file, not its caller, whether the list is
+protected, and kept the entries inherited before beside the ones it
+inherited anew. While a file had only its Unix mode neither showed; ntos now
+keeps the list as it was given (kernel/drivers/ntos/io/file.c), and a program
+that read a list and wrote it back would have made it longer each time.
+tests/tools/acl-roundtrip.ps1.
+---
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -2924,6 +2924,9 @@
+ 
+         if (!GetAce(child, i, (void*)&ace))
+             continue;
++        /* what it inherited before is inherited anew below */
++        if (ace->AceFlags & INHERITED_ACE)
++            continue;
+         if (!AddAce(combined, ACL_REVISION, MAXDWORD, ace, ace->AceSize))
+             WARN("error adding new ACE\n");
+     }
+@@ -2957,6 +2960,12 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* not in Wine's winnt.h */
++#ifndef PROTECTED_DACL_SECURITY_INFORMATION
++#define PROTECTED_DACL_SECURITY_INFORMATION   0x80000000
++#define UNPROTECTED_DACL_SECURITY_INFORMATION 0x20000000
++#endif
++
+ /******************************************************************************
+  * SetSecurityInfo [ADVAPI32.@]
+  */
+@@ -2966,6 +2975,7 @@
+ {
+     SECURITY_DESCRIPTOR sd;
+     PACL dacl = pDacl;
++    BOOL protected = FALSE;
+     NTSTATUS status;
+ 
+     if (!handle)
+@@ -3008,8 +3018,13 @@
+                 return RtlNtStatusToDosError(status);
+             /* TODO: copy some control flags to new sd */
+ 
++            /* the caller's word first, else as the file is now */
++            if (SecurityInfo & PROTECTED_DACL_SECURITY_INFORMATION) protected = TRUE;
++            else if (SecurityInfo & UNPROTECTED_DACL_SECURITY_INFORMATION) protected = FALSE;
++            else protected = !!(control & SE_DACL_PROTECTED);
++
+             /* inherit parent directory DACL */
+-            if (!(control & SE_DACL_PROTECTED))
++            if (!protected)
+             {
+                 status = NtQueryObject(handle, ObjectNameInformation, NULL, 0, &size);
+                 if (status != STATUS_INFO_LENGTH_MISMATCH)
+@@ -3072,6 +3087,7 @@
+         }
+ 
+         SetSecurityDescriptorDacl(&sd, TRUE, dacl, FALSE);
++        if (protected) SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED);
+     }
+     if (SecurityInfo & SACL_SECURITY_INFORMATION)
+         SetSecurityDescriptorSacl(&sd, TRUE, pSacl, FALSE);

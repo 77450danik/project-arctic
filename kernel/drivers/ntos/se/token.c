@@ -184,7 +184,7 @@ const struct sid *security_unix_uid_to_sid( uid_t uid )
         return &anonymous_logon_sid;
 }
 
-static int acl_is_valid( const struct acl *acl, data_size_t size )
+int acl_is_valid( const struct acl *acl, data_size_t size )
 {
     ULONG i;
     const struct ace *ace;
