@@ -259,19 +259,6 @@ static void paint_stroke( struct canvas *c, float x0, float y0, float x1, float 
     }
 }
 
-/* a computer's screen on its stand, the wired connection of Windows 7 */
-static void paint_monitor( struct canvas *c )
-{
-    paint_rect( c, 4.2f, 12.6f, 11.8f, 15.0f, 0.9f, color( 0x2b3036, 1 ), color( 0x2b3036, 1 ) );
-    paint_rect( c, 4.8f, 13.1f, 11.2f, 14.4f, 0.5f, color( 0xd4d9df, 1 ), color( 0x7b838d, 1 ) );
-    paint_rect( c, 6.8f, 11.2f, 9.2f, 13.2f, 0, color( 0x5b626b, 1 ), color( 0x3a4047, 1 ) );
-    paint_rect( c, 0.8f, 1.2f, 15.2f, 11.8f, 1.2f, color( 0x1f2328, 1 ), color( 0x1f2328, 1 ) );
-    paint_rect( c, 1.4f, 1.8f, 14.6f, 11.2f, 0.8f, color( 0xb8c0ca, 1 ), color( 0x4d545d, 1 ) );
-    paint_rect( c, 2.6f, 3.0f, 13.4f, 10.0f, 0, color( 0x6cc0ff, 1 ), color( 0x0a3f9c, 1 ) );
-    /* the glass: a gloss over its upper half */
-    paint_rect( c, 2.6f, 3.0f, 13.4f, 6.2f, 0, color( 0xffffff, 0.45f ), color( 0xffffff, 0.08f ) );
-}
-
 static BOOL taskbar_light(void)
 {
     HMODULE module = LoadLibraryW( L"startui.dll" );
@@ -318,6 +305,64 @@ static void paint_wifi( struct canvas *c, UINT bars )
         paint_arc( c, cx, cy, radii[i], style11 ? 1.6f : 1.0f, color( ink, i < arcs ? 1 : 0.3f ) );
 }
 
+static BOOL in_round_rect( float x, float y, float x0, float y0, float x1, float y1, float radius )
+{
+    float dx = max( max( x0 + radius - x, x - (x1 - radius) ), 0.0f );
+    float dy = max( max( y0 + radius - y, y - (y1 - radius) ), 0.0f );
+
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1 && dx * dx + dy * dy <= radius * radius;
+}
+
+static BOOL in_frame( float x, float y, float x0, float y0, float x1, float y1, float radius )
+{
+    const float width = 1.4f;
+
+    return in_round_rect( x, y, x0, y0, x1, y1, radius ) &&
+           !in_round_rect( x, y, x0 + width, y0 + width, x1 - width, y1 - width, max( radius - width, 0.0f ) );
+}
+
+/* Windows 11's wired network: a screen on its stand, and before it a plug on
+ * its cable. Measured on a screenshot at 125 %, where it is 20 pixels wide
+ * (2026-12-19): in those 20 units. */
+static BOOL in_ethernet( float x, float y )
+{
+    return (in_frame( x, y, 0, 0, 24, 16.4f, 2.2f ) && x <= (y < 8 ? 12.8f : 15.0f)) ||
+           (y >= 15.5f && y <= 19 && ((x >= 6.2f && x <= 7.7f) || (x >= 12.35f && x <= 13.85f))) ||
+           in_round_rect( x, y, 3.6f, 18.6f, 15, 20, 0.6f ) ||
+           in_frame( x, y, 13.6f, 0, 20, 8.9f, 1.8f ) ||
+           (x >= 14.5f && x <= 19 && y >= 2.4f && y <= 3.8f) ||
+           in_round_rect( x, y, 16.1f, 8, 17.6f, 20, 0.5f );
+}
+
+/* no way out: the globe with a no entry sign, as Windows 11 shows it (Fluent
+ * UI System Icons' ic_fluent_globe_prohibited, MIT) */
+static BOOL in_globe( float x, float y )
+{
+    const float half = 0.7f, bx = 14.5f, by = 14.5f;
+    float gx = x - 9.5f, gy = y - 9.5f, d = sqrtf( gx * gx + gy * gy );
+    float ex = x - bx, ey = y - by, e = sqrtf( ex * ex + ey * ey ), oval;
+
+    if (e <= 5.5f)
+        return fabsf( e - 3.9f ) <= half || (e < 3.9f && fabsf( ex - ey ) * 0.7071f <= half);
+    if (fabsf( d - 8.3f ) <= half) return TRUE;
+    if (d > 8.3f) return FALSE;
+    if (fabsf( fabsf( gy ) - 3.0f ) <= half) return TRUE;
+    /* the meridians: an ellipse 3.6 wide to each side */
+    oval = sqrtf( gx * gx / (3.6f * 3.6f) + gy * gy / (8.3f * 8.3f) );
+    return fabsf( oval - 1 ) * 3.6f <= half && fabsf( gy ) < 7.6f;
+}
+
+/* a line picture of 20 units in the taskbar's ink */
+static void paint_line_icon( struct canvas *c, BOOL (*inside)( float x, float y ) )
+{
+    struct rgba ink = color( taskbar_light() ? 0x000000 : 0xffffff, 1 );
+    int n = c->size * SUPERSAMPLE;
+
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++)
+            if (inside( (i + 0.5f) * 20 / n, (j + 0.5f) * 20 / n )) blend_sample( c, j * n + i, ink );
+}
+
 /* the badge in the corner: a red disc with a white cross (no connection)
  * or an amber one with a spark (connections are available) */
 static void paint_badge( struct canvas *c, BOOL cross )
@@ -361,7 +406,7 @@ static HICON make_icon( enum icon_kind kind, UINT bars, BOOL cross, BOOL star )
     }
 
     if (kind == ICON_WIRELESS) paint_wifi( &canvas, bars );
-    else paint_monitor( &canvas );
+    else paint_line_icon( &canvas, kind == ICON_WIRED ? in_ethernet : in_globe );
     if (cross || star) paint_badge( &canvas, cross );
 
     /* each pixel is the mean of its samples; icons carry straight alpha */
@@ -394,12 +439,6 @@ static HICON make_icon( enum icon_kind kind, UINT bars, BOOL cross, BOOL star )
     DeleteObject( icon.hbmColor );
     DeleteObject( icon.hbmMask );
     return ret;
-}
-
-static HICON load_icon( UINT id )
-{
-    return LoadImageW( pnidui_instance, MAKEINTRESOURCEW(id), IMAGE_ICON, GetSystemMetrics( SM_CXSMICON ),
-                       GetSystemMetrics( SM_CYSMICON ), 0 );
 }
 
 UINT quality_bars( UINT quality )
@@ -450,13 +489,12 @@ static void update_icon(void)
 
     if (key != last_key || !current_icon || light != last_light || style != last_style)
     {
-        /* a wired network has the pictures of Windows 7 (the two screens);
-         * Wi-Fi is that of the taskbar's buttons, in the ink of the taskbar */
+        /* those of Windows 11, in the ink of the taskbar */
         HICON icon = key >= 100 && key < 200 ? make_icon( ICON_WIRELESS, key - 100, FALSE, FALSE ) :
-                     key == 200 ? load_icon( IDI_NETWORK_OK ) :
-                     key == 250 ? load_icon( IDI_NETWORK_WARNING ) :
+                     key == 200 ? make_icon( ICON_WIRED, 0, FALSE, FALSE ) :
+                     key == 250 ? make_icon( ICON_NONE, 0, FALSE, FALSE ) :
                      key == 300 ? make_icon( ICON_WIRELESS, 0, FALSE, TRUE ) :
-                     load_icon( IDI_NETWORK_ABSENT );
+                     make_icon( ICON_NONE, 0, FALSE, FALSE );
         if (current_icon) DestroyIcon( current_icon );
         current_icon = icon;
         last_key = key;
