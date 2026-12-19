@@ -1,0 +1,115 @@
+From: Project Arctic
+Subject: [PATCH] dwmapi, user32: Live wallpaper layer support under desktop icons.
+
+Adds DWMWA_ARCTIC_WALLPAPER (0x1008) to dwmapi_main.c and lets user32
+PaintDesktop fill Progman with RGB(1,2,3) when arcticwall is active.
+---
+--- a/dlls/dwmapi/dwmapi_main.c	2026-11-28 23:53:15.134907981 +0100
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -218,6 +218,7 @@
+     case DWMWA_ARCTIC_LIGHT:
+     case DWMWA_ARCTIC_BACKDROP_FADE:
+     case DWMWA_ARCTIC_EDGE:
++    case DWMWA_ARCTIC_WALLPAPER:
+         if (size < sizeof(DWORD)) return E_INVALIDARG;
+         break;
+     case DWMWA_ARCTIC_MINIMIZE_RECT:
+@@ -259,6 +260,7 @@
+         case DWMWA_ARCTIC_LIGHT: window->light = !!*(const DWORD *)attribute; break;
+         case DWMWA_ARCTIC_BACKDROP_FADE: window->backdrop_fade = min( *(const DWORD *)attribute, 255 ); break;
+         case DWMWA_ARCTIC_EDGE: window->edge = *(const DWORD *)attribute; break;
++        case DWMWA_ARCTIC_WALLPAPER: window->wallpaper = *(const DWORD *)attribute; break;
+         case DWMWA_ARCTIC_MINIMIZE_RECT:
+         {
+             const RECT *rect = attribute;
+--- a/dlls/user32/desktop.c	2026-11-11 13:33:23.571133329 +0100
++++ b/dlls/user32/desktop.c
+@@ -396,6 +396,64 @@
+     }
+ }
+ 
++#define ARCTIC_DWMWA_WALLPAPER 0x1008
++
++static void set_wallpaper_attr( HWND hwnd, DWORD value )
++{
++    static HRESULT (WINAPI *set_attr)( HWND, DWORD, LPCVOID, DWORD );
++    static BOOL tried;
++    static HWND last_hwnd;
++    static DWORD last_value = ~0u;
++
++    if (!hwnd) return;
++    if (hwnd == last_hwnd && value == last_value) return;
++    if (!tried)
++    {
++        HMODULE mod = LoadLibraryW( L"dwmapi.dll" );
++        tried = TRUE;
++        if (mod) set_attr = (void *)GetProcAddress( mod, "DwmSetWindowAttribute" );
++    }
++    if (set_attr && SUCCEEDED(set_attr( hwnd, ARCTIC_DWMWA_WALLPAPER, &value, sizeof(value) )))
++    {
++        last_hwnd = hwnd;
++        last_value = value;
++    }
++}
++
++static HWND progman_root_for_dc( HDC hdc )
++{
++    WCHAR cls[32];
++    HWND hwnd = NtUserWindowFromDC( hdc ), root, shell;
++    DWORD pid;
++
++    if (hwnd)
++    {
++        root = NtUserGetAncestor( hwnd, GA_ROOT );
++        if (!root) root = hwnd;
++        if (GetClassNameW( root, cls, ARRAY_SIZE(cls) ) && !wcscmp( cls, L"Progman" ))
++            return root;
++        return NULL;
++    }
++    if ((shell = FindWindowW( L"Progman", NULL )) && GetWindowThreadProcessId( shell, &pid ) &&
++        pid == GetCurrentProcessId())
++        return shell;
++    return NULL;
++}
++
++static BOOL live_wallpaper_active( void )
++{
++    DWORD active = 0, size = sizeof(active);
++    HWND wall;
++    RECT wr;
++
++    if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\Arctic\\Wallpaper", L"Active",
++                      RRF_RT_REG_DWORD, NULL, &active, &size ) || !active)
++        return FALSE;
++    wall = FindWindowW( L"ArcticLiveWallpaper", NULL );
++    return wall && IsWindowVisible( wall ) && !IsIconic( wall ) &&
++           GetWindowRect( wall, &wr ) && wr.right > wr.left && wr.bottom > wr.top;
++}
++
+ /***********************************************************************
+  *           PaintDesktop   (USER32.@)
+  *
+@@ -408,8 +466,23 @@
+     if (GetWindowThreadProcessId( hwnd, NULL ))
+     {
+         RECT rect;
++        HWND progman = progman_root_for_dc( hdc );
+ 
+         GetClientRect( hwnd, &rect );
++        if (progman && live_wallpaper_active())
++        {
++            HBRUSH key = CreateSolidBrush( RGB( 1, 2, 3 ) );
++
++            if (fade_bitmap)
++            {
++                DeleteObject( fade_bitmap );
++                fade_bitmap = 0;
++            }
++            set_wallpaper_attr( progman, 2 );
++            if (key) { FillRect( hdc, &rect, key ); DeleteObject( key ); }
++            return TRUE;
++        }
++        if (progman) set_wallpaper_attr( progman, 0 );
+         refresh_wallpaper( hdc, &rect );
+         paint_background( hdc, hwnd, &rect, GetSysColor( COLOR_BACKGROUND ) );
+         fade_paint( hdc, &rect );

@@ -41,6 +41,9 @@ PYTHON_DIR=Python$(echo "$PYTHON_VERSION" | cut -d. -f1,2 | tr -d .)
 CURL_VERSION=8.23.0_9
 CURL_URL=https://curl.se/windows/dl-$CURL_VERSION/curl-$CURL_VERSION-win64-mingw.zip
 CURL_SHA256=89cb71930f4242d884e8e349463455932ab1d089b20f4f99318261a3cbff9167
+FFMPEG_VERSION=9.1
+FFMPEG_URL=https://github.com/GyanD/codexffmpeg/releases/download/$FFMPEG_VERSION/ffmpeg-$FFMPEG_VERSION-essentials_build.7z
+FFMPEG_SHA256=835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c
 
 fetch() { # url sha256 -> path of the checked file
     local file="$DL/$(basename "$1")"
@@ -71,8 +74,13 @@ CURL_TMP=$(mktemp -d)
 mkdir -p "$PFX/drive_c/windows/system32"
 cp "$CURL_TMP/curl-$CURL_VERSION-win64-mingw/bin/curl.exe" "$PFX/drive_c/windows/system32/"
 rm -rf "$CURL_TMP"
+FFMPEG_TMP=$(mktemp -d)
+7z x -y -o"$FFMPEG_TMP" "$(fetch "$FFMPEG_URL" "$FFMPEG_SHA256")" "ffmpeg-$FFMPEG_VERSION-essentials_build/bin/ffmpeg.exe" >/dev/null
+cp "$FFMPEG_TMP/ffmpeg-$FFMPEG_VERSION-essentials_build/bin/ffmpeg.exe" "$PFX/drive_c/windows/system32/"
+rm -rf "$FFMPEG_TMP"
 ls -l "$PF/PowerShell/7/pwsh.exe" "$PF/Git/cmd/git.exe" "$PF/Git/bin/bash.exe" "$PF/GitHub CLI/gh.exe" \
-    "$PF/$PYTHON_DIR/python.exe" "$PFX/drive_c/windows/system32/curl.exe"
+    "$PF/$PYTHON_DIR/python.exe" "$PFX/drive_c/windows/system32/curl.exe" \
+    "$PFX/drive_c/windows/system32/ffmpeg.exe"
 
 # Start, as their installers leave it
 programs="$PFX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs"
@@ -82,4 +90,4 @@ python3 "$ROOT/ci/mklnk.py" "$programs/PowerShell/PowerShell 7 (x64).lnk" 'C:\Pr
 python3 "$ROOT/ci/mklnk.py" "$programs/Git/Git Bash.lnk" 'C:\Program Files\Git\git-bash.exe' --cd-to-home
 python3 "$ROOT/ci/mklnk.py" "$programs/Git/Git CMD.lnk" 'C:\Program Files\Git\git-cmd.exe' --cd-to-home
 python3 "$ROOT/ci/mklnk.py" "$programs/$python_menu/$python_menu (64-bit).lnk" "C:\\Program Files\\$PYTHON_DIR\\python.exe"
-echo "PowerShell $PWSH_VERSION, Git for Windows $GIT_VERSION, GitHub CLI $GH_VERSION, Python $PYTHON_VERSION, curl $CURL_VERSION"
+echo "PowerShell $PWSH_VERSION, Git for Windows $GIT_VERSION, GitHub CLI $GH_VERSION, Python $PYTHON_VERSION, curl $CURL_VERSION, FFmpeg $FFMPEG_VERSION"

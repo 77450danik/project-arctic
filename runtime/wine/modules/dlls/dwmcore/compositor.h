@@ -127,6 +127,7 @@ enum layer_mode
     LAYER_PREMULTIPLIED,                     /* ARGB */
     LAYER_KEYED,                             /* over a backdrop: GDI pixels with no alpha count by brightness */
     LAYER_KEYED_LIGHT,                       /* ... by darkness: drawn on white, white shows the backdrop */
+    LAYER_WALLPAPER_KEY,                     /* desktop shell over live wallpaper: RGB(1,2,3) is transparent */
 };
 
 /* a picture of a window: what it showed before it went, or what it shows
@@ -244,12 +245,16 @@ struct window_draw
     bool                     backdrop;       /* blurred or tinted behind it */
     bool                     blur;
     bool                     grain;          /* the acrylic's */
+    float                    luminosity;     /* the acrylic's luminosity opacity as Windows 11's materials
+                                                give it; 0: worked out from the tint, as AcrylicBrush does */
     uint32_t                 strength;       /* of the blur, 1-100; 0 for the default */
     uint32_t                 tint;           /* 0xAARRGGBB, straight alpha */
     float                    content_alpha;  /* of what the window draws, over its backdrop */
     float                    backdrop_fade;  /* how far the backdrop alone has faded, 0-1 (DWMWA_ARCTIC_BACKDROP_FADE) */
+    uint32_t                 edge;           /* the taskbar's edge line, 0xAABBGGRR, 0 Windows 11's (DWMWA_ARCTIC_EDGE) */
     uint32_t                 caption;        /* the backdrop is behind these rows from the window's top alone,
                                                 its title bar (DWMWA_ARCTIC_CAPTION); 0: behind all of it */
+    uint32_t                 wallpaper;      /* DWMWA_ARCTIC_WALLPAPER */
     enum layer_mode          (*mode)( const struct surface *s, const struct window_draw *draw );
 };
 

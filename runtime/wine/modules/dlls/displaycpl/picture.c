@@ -14,8 +14,11 @@
 
 #define COBJMACROS
 
+#include <stdio.h>
+
 #include "displaycpl.h"
 #include "wincodec.h"
+#include "shlobj.h"
 
 HRESULT WINAPI WICCreateImagingFactory_Proxy( UINT version, IWICImagingFactory **factory );
 
@@ -87,6 +90,94 @@ static HBITMAP cache_add( const WCHAR *path, int width, int height, const FILETI
     return bitmap;
 }
 
+static CRITICAL_SECTION thumb_cs;
+static INIT_ONCE thumb_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK init_thumb_cs( PINIT_ONCE once, PVOID param, PVOID *ctx )
+{
+    InitializeCriticalSection( &thumb_cs );
+    return TRUE;
+}
+
+static BOOL is_video_ext( const WCHAR *path )
+{
+    static const WCHAR * const exts[] = { L".mp4", L".m4v", L".mov", L".webm", L".mkv", L".avi", L".wmv", L".flv" };
+    const WCHAR *dot = path ? wcsrchr( path, '.' ) : NULL;
+
+    if (!dot) return FALSE;
+    for (UINT i = 0; i < ARRAY_SIZE(exts); i++)
+        if (!wcsicmp( dot, exts[i] )) return TRUE;
+    return FALSE;
+}
+
+static void video_thumb_cache_path( const WCHAR *path, const FILETIME *written, int width, int height, WCHAR *out, DWORD count )
+{
+    WCHAR base[MAX_PATH] = L"";
+    unsigned long long hash = 14695981039346656037ULL;
+
+    for (const WCHAR *p = path; *p; p++)
+    {
+        WCHAR c = *p;
+        if (c >= 'A' && c <= 'Z') c += 32;
+        hash ^= (unsigned long long)c;
+        hash *= 1099511628211ULL;
+    }
+    hash ^= ((unsigned long long)written->dwHighDateTime << 32) | written->dwLowDateTime;
+    hash *= 1099511628211ULL;
+    hash ^= ((unsigned long long)width << 16) ^ (unsigned long long)height;
+
+    if (FAILED(SHGetFolderPathW( NULL, CSIDL_LOCAL_APPDATA, NULL, 0, base )) || !base[0])
+        GetTempPathW( ARRAY_SIZE(base), base );
+    swprintf( out, count, L"%s\\Arctic", base );
+    CreateDirectoryW( out, NULL );
+    swprintf( out, count, L"%s\\Arctic\\Wallpapers", base );
+    CreateDirectoryW( out, NULL );
+    swprintf( out, count, L"%s\\Arctic\\Wallpapers\\thumbs", base );
+    CreateDirectoryW( out, NULL );
+    swprintf( out, count, L"%s\\Arctic\\Wallpapers\\thumbs\\%016llx.jpg", base, hash );
+}
+
+static BOOL ensure_video_thumb( const WCHAR *path, const FILETIME *written, int width, int height, WCHAR *out, DWORD count )
+{
+    WCHAR win[MAX_PATH], ffmpeg[MAX_PATH], cmd[2048];
+
+    video_thumb_cache_path( path, written, width, height, out, count );
+    if (GetFileAttributesW( out ) != INVALID_FILE_ATTRIBUTES) return TRUE;
+
+    GetWindowsDirectoryW( win, ARRAY_SIZE(win) );
+    swprintf( ffmpeg, ARRAY_SIZE(ffmpeg), L"%s\\System32\\ffmpeg.exe", win );
+    if (GetFileAttributesW( ffmpeg ) == INVALID_FILE_ATTRIBUTES) return FALSE;
+
+    InitOnceExecuteOnce( &thumb_once, init_thumb_cs, NULL, NULL );
+    EnterCriticalSection( &thumb_cs );
+    if (GetFileAttributesW( out ) != INVALID_FILE_ATTRIBUTES)
+    {
+        LeaveCriticalSection( &thumb_cs );
+        return TRUE;
+    }
+    for (int attempt = 0; attempt < 2; attempt++)
+    {
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi = { 0 };
+
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        swprintf( cmd, ARRAY_SIZE(cmd),
+                  L"\"%s\" -y -nostdin -loglevel error -threads 1 %s-i \"%s\" -frames:v 1 -vf \"scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d\" \"%s\"",
+                  ffmpeg, attempt == 0 ? L"-ss 1 " : L"", path, width, height, width, height, out );
+        if (CreateProcessW( ffmpeg, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi ))
+        {
+            if (WaitForSingleObject( pi.hProcess, 10000 ) == WAIT_TIMEOUT)
+                TerminateProcess( pi.hProcess, 1 );
+            CloseHandle( pi.hProcess );
+            CloseHandle( pi.hThread );
+            if (GetFileAttributesW( out ) != INVALID_FILE_ATTRIBUTES) break;
+        }
+    }
+    LeaveCriticalSection( &thumb_cs );
+    return GetFileAttributesW( out ) != INVALID_FILE_ATTRIBUTES;
+}
+
 static HBITMAP read_picture( const WCHAR *path, int width, int height )
 {
     IWICImagingFactory *factory = NULL;
@@ -96,10 +187,20 @@ static HBITMAP read_picture( const WCHAR *path, int width, int height )
     IWICBitmapScaler *scaler = NULL;
     IWICFormatConverter *converter = NULL;
     BITMAPINFO info = { { sizeof(info.bmiHeader) } };
+    WCHAR thumb_path[MAX_PATH];
+    FILETIME written;
     HBITMAP bitmap = NULL;
     UINT w, h;
     WICRect part;
     void *bits;
+
+    if (is_video_ext( path ))
+    {
+        if (!written_time( path, &written ) ||
+            !ensure_video_thumb( path, &written, width, height, thumb_path, ARRAY_SIZE(thumb_path) ))
+            return NULL;
+        path = thumb_path;
+    }
 
     if (FAILED(WICCreateImagingFactory_Proxy( WINCODEC_SDK_VERSION, &factory ))) return NULL;
     if (FAILED(IWICImagingFactory_CreateDecoderFromFilename( factory, path, NULL, GENERIC_READ,
@@ -183,7 +284,14 @@ BOOL picture_size( const WCHAR *path, UINT *width, UINT *height )
     BOOL ret = FALSE;
 
     *width = *height = 0;
-    if (!path || !path[0] || FAILED(WICCreateImagingFactory_Proxy( WINCODEC_SDK_VERSION, &factory ))) return FALSE;
+    if (!path || !path[0]) return FALSE;
+    if (is_video_ext( path ))
+    {
+        *width = 1920;
+        *height = 1080;
+        return TRUE;
+    }
+    if (FAILED(WICCreateImagingFactory_Proxy( WINCODEC_SDK_VERSION, &factory ))) return FALSE;
     if (SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename( factory, path, NULL, GENERIC_READ,
                                                                 WICDecodeMetadataCacheOnDemand, &decoder )) &&
         SUCCEEDED(IWICBitmapDecoder_GetFrame( decoder, 0, &frame )) &&

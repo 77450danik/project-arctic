@@ -57,6 +57,8 @@ static const UINT page_icons[PAGE_COUNT] = { ICON_TASKBAR, ICON_LOOK, ICON_BUTTO
 #define ID_OPACITY      113
 #define ID_BLUR         114
 #define ID_TEXT         115
+#define ID_EDGE_COLOR   116
+#define ID_EDGE_OPACITY 117
 #define ID_BUTTON_STYLE 120
 #define ID_ALIGNMENT    121
 #define ID_START_KIND   122
@@ -75,8 +77,9 @@ static const UINT page_icons[PAGE_COUNT] = { ICON_TASKBAR, ICON_LOOK, ICON_BUTTO
 
 #define COMBO_WIDTH     px( 260 )
 
-/* the look's values (startui.dll's): preset, effect, colour, opacity, blur, text, inherit */
-enum { V_PRESET, V_EFFECT, V_COLOR, V_OPACITY, V_BLUR, V_TEXT, V_INHERIT, V_COUNT };
+/* the look's values (startui.dll's): preset, effect, colour, opacity, blur, text, inherit,
+ * the colour and opacity of the line on the taskbar's edge */
+enum { V_PRESET, V_EFFECT, V_COLOR, V_OPACITY, V_BLUR, V_TEXT, V_INHERIT, V_EDGE_COLOR, V_EDGE_OPACITY, V_COUNT };
 #define PRESET_CUSTOM   6
 #define EFFECT_SOLID    1       /* ARCTIC_ACCENT_ENABLE_GRADIENT */
 #define EFFECT_BLUR     3       /* ARCTIC_ACCENT_ENABLE_BLURBEHIND */
@@ -377,6 +380,19 @@ static void look_cards( struct view *view, const DWORD *v, BOOL enabled )
     EnableWindow( control, enabled );
 }
 
+/* the line on the taskbar's edge that faces the screen: its colour and opacity */
+static void edge_cards( struct view *view, const DWORD *v )
+{
+    WCHAR name[128];
+    HWND control;
+
+    lstrcpynW( name, load_string( IDS_EDGE ), ARRAY_SIZE(name) );
+    view_card( view, NULL, name, NULL, NULL, NULL, 0, 0, 0, 0 );
+    control = view_card_extra( view, L"ArcticTile", L"", WS_TABSTOP, px( 46 ), px( 36 ), ID_EDGE_COLOR );
+    tile_set_color( control, v[V_EDGE_COLOR] );
+    card_slider( view, IDS_EDGE_OPACITY, IDS_PERCENT, v[V_EDGE_OPACITY], 0, 100, ID_EDGE_OPACITY );
+}
+
 static void look_build( struct view *view )
 {
     DWORD v[V_COUNT];
@@ -392,6 +408,7 @@ static void look_build( struct view *view )
     fill_choices( control, 0, v[V_PRESET] );
     view_section( view, load_string( IDS_LOOK_DETAILS ) );
     look_cards( view, v, TRUE );
+    edge_cards( view, v );
     related( view, PAGE_LOOK );
 }
 
@@ -422,6 +439,8 @@ static void look_changed( struct view *view, UINT id, DWORD value )
     case ID_COLOR:   v[V_COLOR] = value; v[V_PRESET] = PRESET_CUSTOM; break;
     case ID_OPACITY: v[V_OPACITY] = value; v[V_PRESET] = PRESET_CUSTOM; break;
     case ID_BLUR:    v[V_BLUR] = value; v[V_PRESET] = PRESET_CUSTOM; break;
+    case ID_EDGE_COLOR:   v[V_EDGE_COLOR] = value; v[V_PRESET] = PRESET_CUSTOM; break;
+    case ID_EDGE_OPACITY: v[V_EDGE_OPACITY] = value; v[V_PRESET] = PRESET_CUSTOM; break;
     /* the text goes with any preset */
     case ID_TEXT:    v[V_TEXT] = value; break;
     case ID_INHERIT: v[V_INHERIT] = value; break;
@@ -429,7 +448,8 @@ static void look_changed( struct view *view, UINT id, DWORD value )
     look_set( which, v );
 }
 
-static void choose_color( struct view *view )
+/* id: ID_COLOR, the tint; ID_EDGE_COLOR, the line on the taskbar's edge */
+static void choose_color( struct view *view, UINT id )
 {
     static COLORREF custom[16];
     CHOOSECOLORW cc = { sizeof(cc) };
@@ -437,10 +457,10 @@ static void choose_color( struct view *view )
 
     if (!look_get( look_which( view ), v )) return;
     cc.hwndOwner = GetAncestor( view_window( view ), GA_ROOT );
-    cc.rgbResult = v[V_COLOR];
+    cc.rgbResult = id == ID_EDGE_COLOR ? v[V_EDGE_COLOR] : v[V_COLOR];
     cc.lpCustColors = custom;
     cc.Flags = CC_RGBINIT | CC_FULLOPEN;
-    if (ChooseColorW( &cc )) look_changed( view, ID_COLOR, cc.rgbResult );
+    if (ChooseColorW( &cc )) look_changed( view, id, cc.rgbResult );
 }
 
 /**********************************************************************
@@ -623,10 +643,12 @@ static BOOL page_command( struct view *view, UINT id, UINT code, HWND control )
         if (code == CBN_SELCHANGE) defer( view, ID_DO_COMBO + id - 100 );
         return TRUE;
     case ID_COLOR:
+    case ID_EDGE_COLOR:
         if (code == BN_CLICKED) defer( view, ID_DO_COMBO + id - 100 );
         return TRUE;
     case ID_OPACITY:
     case ID_BLUR:
+    case ID_EDGE_OPACITY:
         if (is_slider_end( code ))
             look_changed( view, id, (DWORD)SendMessageW( control, TBM_GETPOS, 0, 0 ) );
         if (code == TB_THUMBPOSITION || code == TB_ENDTRACK) defer( view, ID_DO_REBUILD );
@@ -652,7 +674,8 @@ static BOOL page_command( struct view *view, UINT id, UINT code, HWND control )
     /* posted: the control's notification is over */
     id = id - ID_DO_COMBO + 100;
     {
-        LPARAM value = id == ID_COLOR || id == ID_START_BROWSE ? 0 : combo_data( GetDlgItem( content, id ) );
+        LPARAM value = id == ID_COLOR || id == ID_EDGE_COLOR || id == ID_START_BROWSE ? 0
+                       : combo_data( GetDlgItem( content, id ) );
 
         switch (id)
         {
@@ -670,7 +693,8 @@ static BOOL page_command( struct view *view, UINT id, UINT code, HWND control )
             if (value != -1) look_changed( view, id, (DWORD)value );
             break;
         case ID_COLOR:
-            choose_color( view );
+        case ID_EDGE_COLOR:
+            choose_color( view, id );
             break;
         case ID_BUTTON_STYLE:
             if (value != -1) buttons_change( 0, (DWORD)value, NULL );

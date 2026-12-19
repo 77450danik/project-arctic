@@ -25,6 +25,7 @@
 #define ID_FIT          103
 #define ID_BACK_COLOR   104
 #define ID_CUSTOM_COLOR 105
+#define ID_PAUSE_FS     106
 #define ID_PICTURE_FIRST 120    /* + the picture in the list */
 #define ID_COLOR_FIRST  160     /* + the colour */
 
@@ -90,7 +91,7 @@ void background_build( struct view *view )
 
     /* the desktop as the background makes it */
     preview_init( &s->preview, pre_w, pre_h );
-    s->kind = s->preview.picture ? BACKGROUND_PICTURE : BACKGROUND_COLOR;
+    s->kind = background_type();
     fit = s->preview.fit;
     view_card_area( view, pre_h + frame, NULL, 0 );
     tile = view_tile( view, pre_w + frame, pre_h + frame, NULL, ID_PREVIEW );
@@ -105,18 +106,33 @@ void background_build( struct view *view )
 
     if (s->kind == BACKGROUND_PICTURE)
     {
+        WCHAR hint_buf[MAX_PATH] = L"";
+        const WCHAR *hint = NULL;
+
+        if (s->preview.picture && s->preview.path[0])
+        {
+            const WCHAR *base = wcsrchr( s->preview.path, '\\' );
+            lstrcpynW( hint_buf, base ? base + 1 : s->preview.path, ARRAY_SIZE(hint_buf) );
+            hint = hint_buf;
+        }
         lstrcpynW( name, load_string( IDS_BROWSE_TITLE ), ARRAY_SIZE(name) );
-        view_card( view, view_icon( ICON_SETTINGS ), name, NULL, L"BUTTON", load_string( IDS_BROWSE ),
+        view_card( view, view_icon( ICON_SETTINGS ), name, hint, L"BUTTON", load_string( IDS_BROWSE ),
                    BS_PUSHBUTTON | WS_TABSTOP, px( 170 ), px( 28 ), ID_BROWSE );
         control = card_combo( view, ICON_RESOLUTION, IDS_FIT_TITLE, 0, ID_FIT );
         for (int i = 0; i < FIT_COUNT; i++) combo_add( control, load_string( IDS_FIT_FILL + i ), i, i == fit );
-        /* what shows around a picture that does not cover the desktop */
+        /* what shows around a picture or video that does not cover the desktop */
         if (fit == FIT_FIT || fit == FIT_CENTER || fit == FIT_TILE)
         {
             lstrcpynW( name, load_string( IDS_BACK_COLOR ), ARRAY_SIZE(name) );
             view_card( view, view_icon( ICON_COLORS ), name, NULL, NULL, NULL, 0, 0, 0, 0 );
             tile = view_card_extra( view, L"ArcticTile", L"", WS_TABSTOP, px( 46 ), px( 36 ), ID_BACK_COLOR );
             tile_set_color( tile, s->preview.color );
+        }
+        if (live_wallpaper_active( NULL, 0 ))
+        {
+            lstrcpynW( name, load_string( IDS_LIVE_PAUSE_FS ), ARRAY_SIZE(name) );
+            view_card_toggle( view, view_icon( ICON_POWER ), name, load_string( IDS_LIVE_PAUSE_FS_HINT ),
+                              live_wallpaper_pause_fullscreen_get(), ID_PAUSE_FS );
         }
         list_pictures( s );
         if (!s->picture_count) return;
@@ -162,20 +178,33 @@ static BOOL choose_color( HWND owner, COLORREF *color )
     return TRUE;
 }
 
-/* a picture of the user's: from the Pictures folder, as Windows 11 opens it */
+/* a picture, GIF or MP4/video of the user's */
 static void browse( struct view *view )
 {
-    static const WCHAR masks[] = L"*.jpg;*.jpeg;*.jfif;*.png;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.webp";
+    static const WCHAR all_masks[] = L"*.jpg;*.jpeg;*.jfif;*.png;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.webp;*.mp4;*.m4v;*.mov;*.webm;*.mkv;*.avi;*.wmv;*.flv";
+    static const WCHAR img_masks[] = L"*.jpg;*.jpeg;*.jfif;*.png;*.bmp;*.dib;*.tif;*.tiff;*.webp";
+    static const WCHAR med_masks[] = L"*.mp4;*.m4v;*.mov;*.webm;*.mkv;*.avi;*.wmv;*.flv;*.gif";
     OPENFILENAMEW ofn = { sizeof(ofn) };
-    WCHAR file[MAX_PATH] = L"", dir[MAX_PATH] = L"", filter[512], title[128];
-    int len;
+    WCHAR file[MAX_PATH] = L"", dir[MAX_PATH] = L"", filter[1024], title[128];
+    int len = 0;
 
-    /* "Зображення" \0 the masks \0 \0 */
-    lstrcpynW( filter, load_string( IDS_PICTURES_FILTER ), 200 );
-    len = lstrlenW( filter ) + 1;
-    lstrcpyW( filter + len, masks );
-    len += lstrlenW( masks ) + 1;
+    /* All supported \0 masks \0 Pictures \0 masks \0 Videos & GIFs \0 masks \0\0 */
+    lstrcpynW( filter + len, load_string( IDS_PICTURES_FILTER ), 200 );
+    len += lstrlenW( filter + len ) + 1;
+    lstrcpyW( filter + len, all_masks );
+    len += lstrlenW( all_masks ) + 1;
+
+    lstrcpynW( filter + len, load_string( IDS_FILTER_IMAGES ), 200 );
+    len += lstrlenW( filter + len ) + 1;
+    lstrcpyW( filter + len, img_masks );
+    len += lstrlenW( img_masks ) + 1;
+
+    lstrcpynW( filter + len, load_string( IDS_FILTER_MEDIA ), 200 );
+    len += lstrlenW( filter + len ) + 1;
+    lstrcpyW( filter + len, med_masks );
+    len += lstrlenW( med_masks ) + 1;
     filter[len] = 0;
+
     lstrcpynW( title, load_string( IDS_BROWSE_DIALOG ), ARRAY_SIZE(title) );
     SHGetFolderPathW( NULL, CSIDL_MYPICTURES, NULL, 0, dir );
     ofn.hwndOwner = GetAncestor( view_window( view ), GA_ROOT );
@@ -235,6 +264,10 @@ BOOL background_command( struct view *view, UINT id, UINT code, HWND control )
     case ID_CUSTOM_COLOR:
         if (code == BN_CLICKED) defer_command( view, ID_DO_CUSTOM );
         return TRUE;
+    case ID_PAUSE_FS:
+        if (code == BN_CLICKED)
+            live_wallpaper_pause_fullscreen_set( SendMessageW( control, BM_GETCHECK, 0, 0 ) == BST_CHECKED );
+        return TRUE;
 
     case ID_DO_KIND:
     {
@@ -244,9 +277,10 @@ BOOL background_command( struct view *view, UINT id, UINT code, HWND control )
             desktop_color_set( desktop_color(), TRUE );
         else if (kind == BACKGROUND_PICTURE && s->kind != BACKGROUND_PICTURE)
         {
-            /* the picture chosen last, as Windows 11 takes it back */
+            /* the wallpaper chosen last, as Windows 11 takes it back */
             list_pictures( s );
             if (s->picture_count) wallpaper_set( s->pictures[0], -1 );
+            else live_wallpaper_stop();
         }
         view_rebuild( view );
         return TRUE;

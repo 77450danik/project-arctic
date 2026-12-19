@@ -84,6 +84,8 @@
 #define IDS_SECONDS             86
 #define IDS_DESKTOP_BUTTON      87
 #define IDS_DESKTOP_HINT        88
+#define IDS_EDGE                89
+#define IDS_EDGE_OPACITY        90
 
 /* the cards' pictures: Windows 11's, the icon theme's when it has them
  * (runtime/icons/We10X/taskbarcpl, tools/make-we10x-icons.py) */

@@ -229,6 +229,12 @@ static void blit( const struct surface *s, int x0, int y0, enum layer_mode mode 
 
             if (px < screen.left || px >= screen.right) continue;
             p = src[dw == sw ? x : sw * x / dw];
+            if (row_mode == LAYER_WALLPAPER_KEY)
+            {
+                if ((p & 0x00ffffff) == 0x00010203) continue;
+                dst[px] = p | 0xff000000;
+                continue;
+            }
             if (row_mode == LAYER_KEYED && !s->alpha) p = keyed( p );
             if (row_mode == LAYER_KEYED_LIGHT && !s->alpha) p = keyed_light( p );
             if (row_mode == LAYER_OPAQUE || (p >> 24) == 0xff) dst[px] = p | 0xff000000;
@@ -739,6 +745,26 @@ static bool is_cloaked( const struct window_state *ws )
     return ws && ws->has_attr && ws->attr.cloaked;
 }
 
+static bool is_wallpaper_window( const struct window_state *ws )
+{
+    return ws && ws->has_attr && ws->attr.wallpaper == 1;
+}
+
+static bool live_wallpaper_present(void)
+{
+    for (uint32_t i = 0; i < window_count; i++)
+    {
+        const struct dwm_window *w = &windows[i];
+        struct window_state *ws = window_state( w->hwnd );
+        struct surface *s;
+
+        if (!(w->style & WS_VISIBLE) || (w->style & WS_MINIMIZE) || is_cloaked( ws )) continue;
+        if (!is_wallpaper_window( ws )) continue;
+        if ((s = surface_for_hwnd( w->hwnd )) && has_content( s )) return true;
+    }
+    return false;
+}
+
 static bool window_shown( const struct dwm_window *w, const struct window_state *ws )
 {
     return (w->style & WS_VISIBLE) && !(w->style & WS_MINIMIZE) && !(w->style & WS_CHILD) && !is_cloaked( ws );
@@ -765,6 +791,7 @@ static float corner_radius( const struct dwm_window *w, const struct window_stat
     float radius = (shadow_style ? CORNER_RADIUS_11 : CORNER_RADIUS) * monitor_scale( w );
 
     if (w->style & (WS_CHILD | WS_MAXIMIZE | WS_MINIMIZE)) return 0;
+    if (is_wallpaper_window( ws )) return 0;
     if (corner == 1 /* DWMWCP_DONOTROUND */ || covers_monitor( w )) return 0;
     if (corner & 0x100) return (corner & 0xff) * monitor_scale( w );  /* ARCTIC_CORNER_RADIUS */
     if (corner == 3 /* DWMWCP_ROUNDSMALL */) return radius / 2;
@@ -787,6 +814,8 @@ static bool accent_backdrop( uint32_t accent, uint32_t c, bool *blur, uint32_t *
     c = (c & 0xff00ff00) | ((c >> 16) & 0xff) | ((c & 0xff) << 16);
     switch (accent)
     {
+    case ARCTIC_ACCENT_WIN11_ACRYLIC_BASE:
+    case ARCTIC_ACCENT_WIN11_ACRYLIC_DEFAULT:
     case ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND:
     case ARCTIC_ACCENT_ENABLE_BLURBEHIND:
         *blur = true;
@@ -804,16 +833,38 @@ static bool accent_backdrop( uint32_t accent, uint32_t c, bool *blur, uint32_t *
     return false;
 }
 
+/* an accent that is acrylic, and its luminosity opacity: Windows 11's
+ * materials have theirs (WinUI: AcrylicInAppFillColorBase 0.96 dark, 0.9
+ * light; ...Default 0.96, 0.85), the acrylic of SetWindowCompositionAttribute
+ * none, so the tint gives it (0) */
+static bool accent_acrylic( uint32_t accent, uint32_t c, float *luminosity )
+{
+    bool light = (c & 0xff) * 299 + ((c >> 8) & 0xff) * 587 + ((c >> 16) & 0xff) * 114 >= 128000;  /* 0xAABBGGRR */
+
+    *luminosity = 0;
+    switch (accent)
+    {
+    case ARCTIC_ACCENT_WIN11_ACRYLIC_BASE:    *luminosity = light ? 0.90f : 0.96f; return true;
+    case ARCTIC_ACCENT_WIN11_ACRYLIC_DEFAULT: *luminosity = light ? 0.85f : 0.96f; return true;
+    case ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND: return true;
+    }
+    return false;
+}
+
 /* The backdrop a window asked for: SetWindowCompositionAttribute's accent
  * (the taskbar's acrylic) or DwmEnableBlurBehindWindow; or, with none, the
  * one of its title bar alone (DWMWA_ARCTIC_CAPTION, from uxtheme) */
 static void window_effects( struct window_draw *draw, const struct window_state *ws )
 {
     draw->backdrop = draw->blur = draw->grain = false;
+    draw->luminosity = 0;
     draw->caption = 0;
     draw->strength = 0;
     draw->content_alpha = 1.0f;
     draw->backdrop_fade = ws && ws->has_attr ? ws->attr.backdrop_fade / 255.0f : 0.0f;
+    draw->edge = ws && ws->has_attr ? ws->attr.edge : 0;
+    draw->wallpaper = ws && ws->has_attr ? ws->attr.wallpaper : 0;
+    if (draw->wallpaper == 1) return;
     if (shadow_style && draw->w && draw->w->class_atom == 0x8000)
     {
         /* the menus of programs with Windows 11's style: their colour is the
@@ -825,7 +876,7 @@ static void window_effects( struct window_draw *draw, const struct window_state 
     }
     if (!ws || !ws->has_attr) return;
     draw->strength = ws->attr.blur;
-    draw->grain = ws->attr.accent == ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND;
+    draw->grain = accent_acrylic( ws->attr.accent, ws->attr.accent_color, &draw->luminosity );
     if ((draw->backdrop = accent_backdrop( ws->attr.accent, ws->attr.accent_color, &draw->blur, &draw->tint ))) return;
     if (ws->attr.blur_behind)
     {
@@ -839,7 +890,7 @@ static void window_effects( struct window_draw *draw, const struct window_state 
     draw->backdrop = true;
     draw->caption = ws->attr.caption.height;
     draw->strength = ws->attr.caption.blur;
-    draw->grain = ws->attr.caption.accent == ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND;
+    draw->grain = accent_acrylic( ws->attr.caption.accent, ws->attr.caption.color, &draw->luminosity );
 }
 
 /* A layered window is see-through where it draws nothing: what a swap chain
@@ -854,6 +905,7 @@ static bool per_pixel_alpha( const struct dwm_window *w )
 
 static enum layer_mode layer_mode( const struct surface *s, const struct window_draw *draw )
 {
+    if (draw && draw->wallpaper == 2 && live_wallpaper_present()) return LAYER_WALLPAPER_KEY;
     if (s->alpha) return LAYER_PREMULTIPLIED;
     if (s->dmabuf && draw && draw->w && per_pixel_alpha( draw->w )) return LAYER_PREMULTIPLIED;
     if (!draw || !draw->backdrop) return LAYER_OPAQUE;
@@ -878,6 +930,7 @@ enum transition
 static enum transition window_transition( const struct dwm_window *w, const struct window_state *ws )
 {
     if ((w->style & WS_CHILD) || w->band) return TRANSITION_NONE;
+    if (is_wallpaper_window( ws )) return TRANSITION_NONE;
     if (ws->has_attr)
     {
         if (ws->attr.transitions_off) return TRANSITION_NONE;
@@ -1467,20 +1520,25 @@ uint32_t scene_windows( struct window_draw *draws, uint32_t max )
     uint32_t count = 0;
     bool previewed = false;
 
-    /* Win32 windows, bottom to top, where wineserver has them */
-    for (uint32_t i = window_count; i-- && count < max;)
+    /* Win32 windows, bottom to top, where wineserver has them; live wallpaper
+     * windows always go first underneath the desktop shell */
+    for (int pass = 0; pass < 2; pass++)
     {
-        const struct dwm_window *w = &windows[i];
-
-        if (!previewed && snap_start && w->hwnd == snap_hwnd && count < max - 1)
+        for (uint32_t i = window_count; i-- && count < max;)
         {
-            previewed = true;
-            if (preview_draw( &draws[count], now )) count++;
+            const struct dwm_window *w = &windows[i];
+
+            if (!previewed && pass == 1 && snap_start && w->hwnd == snap_hwnd && count < max - 1)
+            {
+                previewed = true;
+                if (preview_draw( &draws[count], now )) count++;
+            }
+            ws = window_state( w->hwnd );
+            if (is_wallpaper_window( ws ) != (pass == 0)) continue;
+            if (!(w->style & WS_VISIBLE) || (w->style & WS_MINIMIZE) || is_cloaked( ws )) continue;
+            if (shown_directly( w->hwnd ) || (ws && ws->ghost)) continue;
+            if (fill_draw( &draws[count], w, ws, now )) count++;
         }
-        ws = window_state( w->hwnd );
-        if (!(w->style & WS_VISIBLE) || (w->style & WS_MINIMIZE) || is_cloaked( ws )) continue;
-        if (shown_directly( w->hwnd ) || (ws && ws->ghost)) continue;
-        if (fill_draw( &draws[count], w, ws, now )) count++;
     }
 
     if (!previewed && snap_start && count < max && preview_draw( &draws[count], now )) count++;
@@ -1668,29 +1726,34 @@ static void compose(void)
     for (size_t i = 0; i < count; i++) shadow[i] = background;
 
     /* Win32 windows, bottom to top, where wineserver has them */
-    for (uint32_t i = window_count; i--;)
+    for (int pass = 0; pass < 2; pass++)
     {
-        const struct dwm_window *w = &windows[i];
-        struct window_state *ws = window_state( w->hwnd );
-        struct thumbnail_draw thumbs[16];
-        struct window_draw draw;
-        struct cpu_draw_ctx ctx;
-        uint32_t n;
+        for (uint32_t i = window_count; i--;)
+        {
+            const struct dwm_window *w = &windows[i];
+            struct window_state *ws = window_state( w->hwnd );
+            struct thumbnail_draw thumbs[16];
+            struct window_draw draw;
+            struct cpu_draw_ctx ctx;
+            uint32_t n;
 
-        if (!(w->style & WS_VISIBLE) || (w->style & WS_MINIMIZE) || is_cloaked( ws )) continue;
-        if (shown_directly( w->hwnd )) continue;
-        fill_draw( &draw, w, NULL, 0 );
-        draw.ws = ws;
-        window_effects( &draw, ws );
-        ctx.keyed_mode = draw.backdrop ? layer_mode( &(struct surface){ 0 }, &draw ) : LAYER_OPAQUE;
-        if (draw.backdrop)
-            tint_rect( &(RECT){ w->left, w->top, w->right, draw.caption ? w->top + (int)draw.caption : w->bottom },
-                       draw.tint );
-        keyed_bottom = draw.caption ? w->top + (int)draw.caption : INT_MAX;
-        for_each_window_surface( w, cpu_draw_surface, &ctx );
-        keyed_bottom = INT_MAX;
-        n = scene_thumbnails( &draw, thumbs, ARRAY_SIZE(thumbs) );
-        for (uint32_t k = 0; k < n; k++) cpu_thumbnail( &thumbs[k] );
+            if (is_wallpaper_window( ws ) != (pass == 0)) continue;
+            if (!(w->style & WS_VISIBLE) || (w->style & WS_MINIMIZE) || is_cloaked( ws )) continue;
+            if (shown_directly( w->hwnd )) continue;
+            fill_draw( &draw, w, NULL, 0 );
+            draw.ws = ws;
+            window_effects( &draw, ws );
+            ctx.keyed_mode = (draw.backdrop || draw.wallpaper == 2) ?
+                             layer_mode( &(struct surface){ 0 }, &draw ) : LAYER_OPAQUE;
+            if (draw.backdrop)
+                tint_rect( &(RECT){ w->left, w->top, w->right, draw.caption ? w->top + (int)draw.caption : w->bottom },
+                           draw.tint );
+            keyed_bottom = draw.caption ? w->top + (int)draw.caption : INT_MAX;
+            for_each_window_surface( w, cpu_draw_surface, &ctx );
+            keyed_bottom = INT_MAX;
+            n = scene_thumbnails( &draw, thumbs, ARRAY_SIZE(thumbs) );
+            for (uint32_t k = 0; k < n; k++) cpu_thumbnail( &thumbs[k] );
+        }
     }
     wl_list_for_each( s, &toplevels, stack_link )
         if (!s->hwnd) draw_tree( s, s->x, s->y, false );
@@ -1770,6 +1833,7 @@ static struct surface *fullscreen_content( const struct kms_output *o, uint32_t 
         int x, y, width, height;
 
         if (!(w->style & WS_VISIBLE) || (w->style & WS_MINIMIZE)) continue;
+        if (is_wallpaper_window( window_state( w->hwnd ) )) continue;
         if (w->right <= rect.left || w->left >= rect.right || w->bottom <= rect.top || w->top >= rect.bottom) continue;
         /* An overlay over a game (Discord's, the Games overlay: layered, the
          * clicks go through it) shows the game under it, which is still the

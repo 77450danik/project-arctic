@@ -1,0 +1,27 @@
+From: Project Arctic
+Subject: dwmapi: the edge line of a window has its own colour.
+
+DWMWA_ARCTIC_EDGE, a DWORD 0xAABBGGRR: the colour of the 1-pixel line dwm.exe
+draws on the edge of the taskbar that faces the screen. 0 keeps Windows 11's
+own (#66757575), alpha 0 with a colour hides it. A taskbar look of the user's
+own (another blur, tint and transparency) picks a line that suits it.
+---
+diff --git a/dlls/dwmapi/dwmapi_main.c b/dlls/dwmapi/dwmapi_main.c
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -217,6 +217,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attr
+     case DWMWA_ARCTIC_BLUR:
+     case DWMWA_ARCTIC_LIGHT:
+     case DWMWA_ARCTIC_BACKDROP_FADE:
++    case DWMWA_ARCTIC_EDGE:
+         if (size < sizeof(DWORD)) return E_INVALIDARG;
+         break;
+     case DWMWA_ARCTIC_MINIMIZE_RECT:
+@@ -257,6 +258,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attr
+         case DWMWA_ARCTIC_BLUR: window->blur = min( *(const DWORD *)attribute, 100 ); break;
+         case DWMWA_ARCTIC_LIGHT: window->light = !!*(const DWORD *)attribute; break;
+         case DWMWA_ARCTIC_BACKDROP_FADE: window->backdrop_fade = min( *(const DWORD *)attribute, 255 ); break;
++        case DWMWA_ARCTIC_EDGE: window->edge = *(const DWORD *)attribute; break;
+         case DWMWA_ARCTIC_MINIMIZE_RECT:
+         {
+             const RECT *rect = attribute;

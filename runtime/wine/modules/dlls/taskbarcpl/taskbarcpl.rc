@@ -90,6 +90,8 @@ STRINGTABLE
     IDS_SECONDS             "Seconds on the clock"
     IDS_DESKTOP_BUTTON      "Show desktop button"
     IDS_DESKTOP_HINT        "At the far corner of the taskbar"
+    IDS_EDGE                "Edge line"
+    IDS_EDGE_OPACITY        "Edge line opacity"
 }
 
 LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
@@ -165,6 +167,8 @@ STRINGTABLE
     IDS_SECONDS             "Секунди на годиннику"
     IDS_DESKTOP_BUTTON      "Кнопка ""Показати робочий стіл"""
     IDS_DESKTOP_HINT        "У дальньому куті панелі задач"
+    IDS_EDGE                "Лінія"
+    IDS_EDGE_OPACITY        "Непрозорість лінії"
 }
 
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
@@ -240,6 +244,8 @@ STRINGTABLE
     IDS_SECONDS             "Секунды на часах"
     IDS_DESKTOP_BUTTON      "Кнопка ""Показать рабочий стол"""
     IDS_DESKTOP_HINT        "В дальнем углу панели задач"
+    IDS_EDGE                "Линия"
+    IDS_EDGE_OPACITY        "Непрозрачность линии"
 }
 
 /* the cards' pictures: Windows 11's settings, from the Windows 11 icon theme

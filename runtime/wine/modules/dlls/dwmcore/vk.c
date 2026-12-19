@@ -2211,7 +2211,13 @@ static void draw_backdrop( const struct window_draw *draw_, int ox, int oy )
         float eff[4], lum[4];
 
         ensure_noise();
-        acrylic_colors( tint, eff, lum );
+        if (draw_->luminosity > 0)  /* a material of Windows 11: its numbers as they are */
+        {
+            memcpy( eff, tint, sizeof(eff) );
+            memcpy( lum, tint, sizeof(lum) );
+            lum[3] = draw_->luminosity;
+        }
+        else acrylic_colors( tint, eff, lum );
         push_color( &pc, eff[0], eff[1], eff[2], eff[3] );
         pc.half_px[0] = lum[0];
         pc.half_px[1] = lum[1];
@@ -2292,14 +2298,17 @@ static void draw_line( const struct window_draw *draw_, float r_, float g, float
 /* The taskbar of Windows 11 (TaskbarBackground in its Taskbar.View): over the
  * acrylic, a Rectangle "BackgroundStroke" 1 px high filled with
  * SurfaceStrokeColorDefault, #66757575 in both themes, on the edge that faces
- * the screen: the top of a taskbar at the bottom. */
+ * the screen: the top of a taskbar at the bottom. A look of the user's own
+ * gives its own colour (DWMWA_ARCTIC_EDGE), alpha 0 for none. */
 static void draw_taskbar_stroke( const struct window_draw *draw_, int ox, int oy )
 {
     const struct frect *r = &draw_->shown;
-    const float a = 0x66 / 255.0f, v = 0x75 / 255.0f * a;  /* premultiplied */
+    const uint32_t c = draw_->edge ? draw_->edge : 0x66757575;  /* 0xAABBGGRR */
+    const float a = (c >> 24) / 255.0f;  /* premultiplied below */
     struct frect line = *r;
     struct push pc;
 
+    if (!a) return;
     if (r->right - r->left >= r->bottom - r->top)  /* across the screen: at its bottom or top */
     {
         if (r->top - oy > pass.height / 2) line.bottom = line.top + 1;
@@ -2308,7 +2317,7 @@ static void draw_taskbar_stroke( const struct window_draw *draw_, int ox, int oy
     else if (r->left - ox > pass.width / 2) line.right = line.left + 1;  /* at the right: its left */
     else line.left = line.right - 1;
     push_init( &pc, &draw_->clip, draw_->opacity );
-    push_color( &pc, v, v, v, a );
+    push_color( &pc, (c & 0xff) / 255.0f * a, ((c >> 8) & 0xff) / 255.0f * a, ((c >> 16) & 0xff) / 255.0f * a, a );
     push_rect( &pc, line.left, line.top, line.right, line.bottom );
     draw( PIPE_COLOR, NULL, 0, &pc );
 }

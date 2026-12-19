@@ -1,0 +1,236 @@
+From: Project Arctic
+Subject: [PATCH] explorer: no dialog of the taskbar's properties.
+
+The taskbar's properties are only the page of the Control Panel in File
+Explorer (taskbarcpl.dll), as Windows 11 has only its Settings: the dialog
+of property sheets that stood in for it, and the old pages it and that page
+could still make (CreateTrayPropertyPage, ArcticTrayPropertyPage), are gone.
+startui.dll no longer has its pages Оформлення, Кнопки and Меню «Пуск».
+---
+diff -ruN a/base/shell/explorer/precomp.h b/base/shell/explorer/precomp.h
+--- a/base/shell/explorer/precomp.h	2026-11-29 00:07:30.795324000 +0100
++++ b/base/shell/explorer/precomp.h	2026-11-29 00:07:30.805324000 +0100
+@@ -333,10 +333,6 @@
+ VOID
+ DisplayTrayProperties(IN HWND hwndOwner, IN HWND hwndTaskbar);
+ 
+-/* Arctic: one of the pages by itself, for the Control Panel's page in File Explorer */
+-HPROPSHEETPAGE
+-CreateTrayPropertyPage(IN UINT uPage, IN HWND hwndTaskbar);
+-
+ /*
+  * desktop.cpp
+  */
+diff -ruN a/base/shell/explorer/trayprop.cpp b/base/shell/explorer/trayprop.cpp
+--- a/base/shell/explorer/trayprop.cpp	2026-11-29 00:06:59.096324800 +0100
++++ b/base/shell/explorer/trayprop.cpp	2026-11-29 00:07:19.313324300 +0100
+@@ -164,12 +164,6 @@
+     }
+ };
+ 
+-/* Arctic: "Customize..." of the classic menu, for startui.dll's page */
+-static VOID WINAPI ArcticCustomizeClassic(HWND hwndOwner)
+-{
+-    ShowCustomizeClassic(hExplorerInstance, hwndOwner);
+-}
+-
+ class CStartMenuSettingsPage : public CPropertyPageImpl<CStartMenuSettingsPage>
+ {
+ private:
+@@ -417,155 +411,16 @@
+     }
+ };
+ 
+-static int CALLBACK
+-PropSheetProc(HWND hwndDlg, UINT uMsg, LPARAM lParam)
+-{
+-    // NOTE: This callback is needed to set large icon correctly.
+-    HICON hIcon;
+-    switch (uMsg)
+-    {
+-        case PSCB_INITIALIZED:
+-        {
+-            hIcon = LoadIconW(hExplorerInstance, MAKEINTRESOURCEW(IDI_STARTMENU));
+-            SendMessageW(hwndDlg, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
+-            /* Arctic: a window of its own, on the taskbar and in Alt+Tab, as in Windows */
+-            SetWindowLongPtrW(hwndDlg, GWL_EXSTYLE, GetWindowLongPtrW(hwndDlg, GWL_EXSTYLE) | WS_EX_APPWINDOW);
+-            break;
+-        }
+-    }
+-    return 0;
+-}
+-
+-/* Arctic: one page of the properties by itself, for the page of the Control
+- * Panel in File Explorer that shows it (taskbarcpl.dll): 0 the taskbar,
+- * 1 its look, 2 its buttons, 3 the Start menu, 4 the notification area. A
+- * page of explorer's own is made for it and goes with it. */
+-HPROPSHEETPAGE
+-CreateTrayPropertyPage(IN UINT uPage, IN HWND hwndTaskbar)
+-{
+-    HMODULE hStartUi = LoadLibraryW(L"startui.dll");
+-    HPROPSHEETPAGE hPage = NULL;
+-
+-    switch (uPage)
+-    {
+-        case 0:
+-        {
+-            CTaskBarSettingsPage *pPage = new CTaskBarSettingsPage(hwndTaskbar, TRUE);
+-            if (!(hPage = pPage->Create()))
+-                delete pPage;
+-            break;
+-        }
+-        case 1:
+-        {
+-            typedef HPROPSHEETPAGE (WINAPI *PFN_LOOKPAGE)(HWND);
+-            PFN_LOOKPAGE pLookPage = hStartUi ? (PFN_LOOKPAGE)GetProcAddress(hStartUi, "ArcticTaskbarLookPage") : NULL;
+-            if (pLookPage)
+-                hPage = pLookPage(hwndTaskbar);
+-            break;
+-        }
+-        case 2:
+-        {
+-            typedef HPROPSHEETPAGE (WINAPI *PFN_BUTTONSPAGE)(HWND);
+-            PFN_BUTTONSPAGE pButtonsPage = hStartUi ? (PFN_BUTTONSPAGE)GetProcAddress(hStartUi, "ArcticTaskbarButtonsPage") : NULL;
+-            if (pButtonsPage)
+-                hPage = pButtonsPage(hwndTaskbar);
+-            break;
+-        }
+-        case 3:
+-        {
+-            typedef HPROPSHEETPAGE (WINAPI *PFN_STARTPAGE)(HWND, VOID (WINAPI *)(HWND));
+-            PFN_STARTPAGE pStartPage = hStartUi ? (PFN_STARTPAGE)GetProcAddress(hStartUi, "ArcticStartMenuPage") : NULL;
+-            if (pStartPage)
+-                hPage = pStartPage(hwndTaskbar, ArcticCustomizeClassic);
+-            if (!hPage)
+-            {
+-                CStartMenuSettingsPage *pPage = new CStartMenuSettingsPage(TRUE);
+-                if (!(hPage = pPage->Create()))
+-                    delete pPage;
+-            }
+-            break;
+-        }
+-        case 4:
+-        {
+-            CNotifySettingsPage *pPage = new CNotifySettingsPage(hwndTaskbar, TRUE);
+-            if (!(hPage = pPage->Create()))
+-                delete pPage;
+-            break;
+-        }
+-    }
+-    return hPage;
+-}
+-
+ VOID
+ DisplayTrayProperties(IN HWND hwndOwner, IN HWND hwndTaskbar)
+ {
+-    PROPSHEETHEADER psh;
+-    CSimpleArray<HPROPSHEETPAGE> hpsp;
+-    CTaskBarSettingsPage tbSettingsPage(hwndTaskbar);
+-    CStartMenuSettingsPage smSettingsPage;
+-    CNotifySettingsPage naSettingsPage(hwndTaskbar);
+-    CStringW caption;
+-
+-    /* Arctic: the page of the Control Panel in File Explorer, as Windows 10
+-     * opens its Settings; the dialog where that cannot be */
+-    {
+-        typedef BOOL (WINAPI *PFN_OPEN)(UINT);
+-        HMODULE hModule = LoadLibraryW(L"taskbarcpl.dll");
+-        PFN_OPEN pOpen = hModule ? (PFN_OPEN)GetProcAddress(hModule, "ArcticTaskbarOpen") : NULL;
+-
+-        if (pOpen && pOpen(0))
+-            return;
+-    }
+-
+-    caption.LoadStringW(IDS_TASKBAR_STARTMENU_PROP_CAPTION);
+-
+-    hpsp.Add(tbSettingsPage.Create());
+-    /* Arctic: the taskbar's colour, transparency and blur (startui.dll) */
+-    {
+-        typedef HPROPSHEETPAGE (WINAPI *PFN_LOOKPAGE)(HWND);
+-        HMODULE hStartUi = LoadLibraryW(L"startui.dll");
+-        PFN_LOOKPAGE pLookPage = hStartUi ? (PFN_LOOKPAGE)GetProcAddress(hStartUi, "ArcticTaskbarLookPage") : NULL;
+-        HPROPSHEETPAGE hLookPage = pLookPage ? pLookPage(hwndTaskbar) : NULL;
+-
+-        if (hLookPage)
+-            hpsp.Add(hLookPage);
+-    }
+-    /* Arctic: the buttons of Windows 10 or 11, in the middle or not, and the Start button's picture */
+-    {
+-        typedef HPROPSHEETPAGE (WINAPI *PFN_BUTTONSPAGE)(HWND);
+-        HMODULE hStartUi = LoadLibraryW(L"startui.dll");
+-        PFN_BUTTONSPAGE pButtonsPage = hStartUi ? (PFN_BUTTONSPAGE)GetProcAddress(hStartUi, "ArcticTaskbarButtonsPage") : NULL;
+-        HPROPSHEETPAGE hButtonsPage = pButtonsPage ? pButtonsPage(hwndTaskbar) : NULL;
+-
+-        if (hButtonsPage)
+-            hpsp.Add(hButtonsPage);
+-    }
+-    /* Arctic: the Start menu's page of startui.dll: the standard menu, those
+-     * of Windows 10 and 11, or the classic one, and their looks */
+-    {
+-        typedef HPROPSHEETPAGE (WINAPI *PFN_STARTPAGE)(HWND, VOID (WINAPI *)(HWND));
+-        HMODULE hStartUi = LoadLibraryW(L"startui.dll");
+-        PFN_STARTPAGE pStartPage = hStartUi ? (PFN_STARTPAGE)GetProcAddress(hStartUi, "ArcticStartMenuPage") : NULL;
+-        HPROPSHEETPAGE hStartPage = pStartPage ? pStartPage(hwndTaskbar, ArcticCustomizeClassic) : NULL;
+-
+-        if (hStartPage)
+-            hpsp.Add(hStartPage);
+-        else
+-            hpsp.Add(smSettingsPage.Create());
+-    }
+-    hpsp.Add(naSettingsPage.Create());
+-
+-    ZeroMemory(&psh, sizeof(psh));
+-    psh.dwSize = sizeof(psh);
+-    psh.dwFlags =  PSH_PROPTITLE | PSH_USEICONID | PSH_USECALLBACK;
+-    psh.hwndParent = hwndOwner;
+-    psh.hInstance = hExplorerInstance;
+-    psh.pszIcon = MAKEINTRESOURCEW(IDI_STARTMENU);
+-    psh.pszCaption = caption.GetString();
+-    psh.nPages = hpsp.GetSize();
+-    psh.nStartPage = 0;
+-    psh.phpage = hpsp.GetData();
+-    psh.pfnCallback = PropSheetProc;
++    /* Arctic: the taskbar's properties are the page of the Control Panel
++     * in File Explorer (taskbarcpl.dll), as Windows 11 opens its Settings; there
++     * is no dialog of property sheets any more */
++    typedef BOOL (WINAPI *PFN_OPEN)(UINT);
++    HMODULE hModule = LoadLibraryW(L"taskbarcpl.dll");
++    PFN_OPEN pOpen = hModule ? (PFN_OPEN)GetProcAddress(hModule, "ArcticTaskbarOpen") : NULL;
+ 
+-    PropertySheet(&psh);
++    if (pOpen)
++        pOpen(0);
+ }
+diff -ruN a/base/shell/explorer/traywnd.cpp b/base/shell/explorer/traywnd.cpp
+--- a/base/shell/explorer/traywnd.cpp	2026-11-29 00:07:30.619324100 +0100
++++ b/base/shell/explorer/traywnd.cpp	2026-11-29 00:07:30.774324000 +0100
+@@ -41,8 +41,6 @@
+ /* ... and the page Buttons: the style of the buttons, where they stand, Start's picture */
+ static const UINT g_uArcticTaskbarOptions = RegisterWindowMessageW(L"ArcticTaskbarOptionsChanged");
+ static const UINT g_uArcticWidgetChanged = RegisterWindowMessageW(L"ArcticWidgetChanged");
+-/* Arctic: a page of the properties for the Control Panel's page in File Explorer (taskbarcpl.dll) */
+-static const UINT g_uArcticTrayPropertyPage = RegisterWindowMessageW(L"ArcticTrayPropertyPage");
+ /* Arctic: the settings of those pages, for the Control Panel's own pages (taskbarcpl.dll) */
+ static const UINT g_uArcticTraySettings = RegisterWindowMessageW(L"ArcticTraySettings");
+ 
+@@ -2201,12 +2199,6 @@
+         return 0;
+     }
+ 
+-    /* Arctic: wParam the page (CreateTrayPropertyPage), the page made returned */
+-    LRESULT OnArcticTrayPropertyPage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+-    {
+-        return (LRESULT)CreateTrayPropertyPage((UINT)wParam, m_hWnd);
+-    }
+-
+     /* Arctic: what the pages of the taskbar and the notification area set,
+      * as bits, for the Control Panel's pages (taskbarcpl.dll): wParam 0
+      * returns them, 1 sets those of lParam as the pages' Apply did, 2 opens
+@@ -4075,7 +4067,6 @@
+         MESSAGE_HANDLER(g_uArcticStartMenuClosed, OnArcticStartMenuClosed)
+         MESSAGE_HANDLER(g_uArcticTaskbarOptions, OnArcticTaskbarOptions)
+         MESSAGE_HANDLER(g_uArcticWidgetChanged, OnArcticWidgetChanged)
+-        MESSAGE_HANDLER(g_uArcticTrayPropertyPage, OnArcticTrayPropertyPage)
+         MESSAGE_HANDLER(g_uArcticTraySettings, OnArcticTraySettings)
+         MESSAGE_HANDLER(TWM_ARCTICTASKSWIDTH, OnArcticTasksWidth)
+         MESSAGE_HANDLER(g_uArcticShellLookChanged, OnArcticShellLookChanged)

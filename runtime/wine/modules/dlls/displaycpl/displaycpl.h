@@ -160,6 +160,10 @@
 #define IDS_VIEW_COLORS         166
 #define IDS_PICTURES_FILTER     167
 #define IDS_BROWSE_DIALOG       168
+#define IDS_LIVE_PAUSE_FS       169
+#define IDS_LIVE_PAUSE_FS_HINT  170
+#define IDS_FILTER_IMAGES       171
+#define IDS_FILTER_MEDIA        172
 
 /* Desktop */
 #define IDS_DESKTOP_ICONS       180
@@ -359,6 +363,12 @@ DWORD background_type(void);
 UINT wallpaper_history( WCHAR paths[][MAX_PATH], UINT max );
 UINT wallpaper_windows( WCHAR paths[][MAX_PATH], UINT max );
 BOOL wallpaper_set( const WCHAR *path, int fit );
+BOOL live_wallpaper_active( WCHAR *path, UINT count );
+BOOL live_wallpaper_set( const WCHAR *path );
+void live_wallpaper_stop( void );
+void live_wallpaper_reload( void );
+BOOL live_wallpaper_pause_fullscreen_get( void );
+void live_wallpaper_pause_fullscreen_set( BOOL enabled );
 COLORREF desktop_color(void);
 void desktop_color_set( COLORREF color, BOOL remove_picture );
 

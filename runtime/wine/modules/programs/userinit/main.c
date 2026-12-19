@@ -122,5 +122,28 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
     }
     CloseHandle( pi.hThread );
     CloseHandle( pi.hProcess );
+
+    {
+        DWORD auto_start = 1, active = 0, rot = 0, sz = sizeof(DWORD);
+        const WCHAR *wkey = L"Software\\Arctic\\Wallpaper";
+
+        RegGetValueW( HKEY_CURRENT_USER, wkey, L"AutoStart", RRF_RT_REG_DWORD, NULL, &auto_start, &sz );
+        sz = sizeof(DWORD);
+        RegGetValueW( HKEY_CURRENT_USER, wkey, L"Active", RRF_RT_REG_DWORD, NULL, &active, &sz );
+        sz = sizeof(DWORD);
+        RegGetValueW( HKEY_CURRENT_USER, wkey, L"AutoRotate", RRF_RT_REG_DWORD, NULL, &rot, &sz );
+        if (auto_start && (active || rot))
+        {
+            WCHAR wcmd[] = L"arcticwall.exe --daemon";
+            STARTUPINFOW wsi = { .cb = sizeof(wsi) };
+            PROCESS_INFORMATION wpi;
+
+            if (CreateProcessW( NULL, wcmd, NULL, NULL, FALSE, 0, NULL, profile, &wsi, &wpi ))
+            {
+                CloseHandle( wpi.hThread );
+                CloseHandle( wpi.hProcess );
+            }
+        }
+    }
     return 0;
 }

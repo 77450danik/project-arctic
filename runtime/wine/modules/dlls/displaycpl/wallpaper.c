@@ -27,6 +27,112 @@
 #define DESKTOP_KEY     L"Control Panel\\Desktop"
 #define COLORS_KEY      L"Control Panel\\Colors"
 #define WALLPAPERS_KEY  L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Wallpapers"
+#define LIVE_WALL_KEY   L"Software\\Arctic\\Wallpaper"
+
+static BOOL is_live_ext( const WCHAR *path )
+{
+    static const WCHAR *const exts[] = { L".mp4", L".m4v", L".mov", L".webm", L".mkv", L".avi", L".wmv", L".flv", L".gif", L".webp" };
+    const WCHAR *dot = path ? wcsrchr( path, '.' ) : NULL;
+
+    if (!dot) return FALSE;
+    for (UINT i = 0; i < ARRAY_SIZE(exts); i++)
+        if (!wcsicmp( dot, exts[i] )) return TRUE;
+    return FALSE;
+}
+
+static void run_arcticwall( const WCHAR *args, BOOL wait_exit )
+{
+    WCHAR cmd[MAX_PATH * 2];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+
+    swprintf( cmd, ARRAY_SIZE(cmd), L"arcticwall.exe %s", args );
+    if (CreateProcessW( NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        if (wait_exit) WaitForSingleObject( pi.hProcess, 1500 );
+        else WaitForInputIdle( pi.hProcess, 300 );
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+}
+
+BOOL live_wallpaper_active( WCHAR *path, UINT count )
+{
+    DWORD active = 0, sz = sizeof(active);
+    WCHAR val[MAX_PATH] = L"";
+    DWORD vsz = sizeof(val);
+
+    if (RegGetValueW( HKEY_CURRENT_USER, LIVE_WALL_KEY, L"Active", RRF_RT_REG_DWORD, NULL, &active, &sz ) || !active)
+        return FALSE;
+    if (RegGetValueW( HKEY_CURRENT_USER, LIVE_WALL_KEY, L"Path", RRF_RT_REG_SZ, NULL, val, &vsz ) || !val[0])
+        return FALSE;
+    if (GetFileAttributesW( val ) == INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+    if (path && count) lstrcpynW( path, val, count );
+    return TRUE;
+}
+
+static void history_add( const WCHAR *path );
+static void set_type( DWORD type );
+
+BOOL live_wallpaper_set( const WCHAR *path )
+{
+    WCHAR args[MAX_PATH + 32];
+    HKEY key;
+
+    if (!path || !path[0] || GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES) return FALSE;
+    if (!RegCreateKeyExW( HKEY_CURRENT_USER, LIVE_WALL_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL ))
+    {
+        DWORD one = 1;
+        RegSetValueExW( key, L"Active", 0, REG_DWORD, (const BYTE *)&one, sizeof(one) );
+        RegSetValueExW( key, L"Path", 0, REG_SZ, (const BYTE *)path, (lstrlenW( path ) + 1) * sizeof(WCHAR) );
+        RegCloseKey( key );
+    }
+    history_add( path );
+    set_type( BACKGROUND_PICTURE );
+    swprintf( args, ARRAY_SIZE(args), L"--apply \"%s\"", path );
+    run_arcticwall( args, FALSE );
+    return TRUE;
+}
+
+void live_wallpaper_stop( void )
+{
+    HKEY key;
+
+    if (!live_wallpaper_active( NULL, 0 )) return;
+    if (!RegCreateKeyExW( HKEY_CURRENT_USER, LIVE_WALL_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL ))
+    {
+        DWORD zero = 0;
+        RegSetValueExW( key, L"Active", 0, REG_DWORD, (const BYTE *)&zero, sizeof(zero) );
+        RegCloseKey( key );
+    }
+    run_arcticwall( L"--stop", TRUE );
+}
+
+void live_wallpaper_reload( void )
+{
+    run_arcticwall( L"--reload", TRUE );
+}
+
+BOOL live_wallpaper_pause_fullscreen_get( void )
+{
+    DWORD val = 1, sz = sizeof(val);
+    RegGetValueW( HKEY_CURRENT_USER, LIVE_WALL_KEY, L"PauseFullscreen", RRF_RT_REG_DWORD, NULL, &val, &sz );
+    return val != 0;
+}
+
+void live_wallpaper_pause_fullscreen_set( BOOL enabled )
+{
+    HKEY key;
+    DWORD val = enabled ? 1 : 0;
+
+    if (!RegCreateKeyExW( HKEY_CURRENT_USER, LIVE_WALL_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL ))
+    {
+        RegSetValueExW( key, L"PauseFullscreen", 0, REG_DWORD, (const BYTE *)&val, sizeof(val) );
+        RegCloseKey( key );
+    }
+    live_wallpaper_reload();
+}
 
 static int desktop_number( const WCHAR *name, int def )
 {
@@ -52,6 +158,7 @@ BOOL wallpaper_current( WCHAR *path, UINT count )
 {
     WCHAR original[MAX_PATH], converted[MAX_PATH];
 
+    if (live_wallpaper_active( path, count )) return TRUE;
     if (!desktop_string( L"Wallpaper", path, count )) return FALSE;
     if (desktop_string( L"OriginalWallpaper", original, ARRAY_SIZE(original) ) && !wcsicmp( original, path ) &&
         desktop_string( L"ConvertedWallpaper", converted, ARRAY_SIZE(converted) ) &&
@@ -62,6 +169,13 @@ BOOL wallpaper_current( WCHAR *path, UINT count )
 
 int wallpaper_fit(void)
 {
+    if (live_wallpaper_active( NULL, 0 ))
+    {
+        DWORD val = FIT_FILL, sz = sizeof(val);
+        if (!RegGetValueW( HKEY_CURRENT_USER, LIVE_WALL_KEY, L"Fit", RRF_RT_REG_DWORD, NULL, &val, &sz ) && val < FIT_COUNT)
+            return (int)val;
+        return FIT_FILL;
+    }
     switch (desktop_number( L"WallpaperStyle", 10 ))
     {
     case 6: return FIT_FIT;
@@ -74,7 +188,12 @@ int wallpaper_fit(void)
 DWORD background_type(void)
 {
     WCHAR path[MAX_PATH];
+    DWORD type = 0, sz = sizeof(type);
 
+    if (live_wallpaper_active( NULL, 0 )) return BACKGROUND_PICTURE;
+    if (!RegGetValueW( HKEY_CURRENT_USER, WALLPAPERS_KEY, L"BackgroundType", RRF_RT_REG_DWORD, NULL, &type, &sz ) &&
+        type == BACKGROUND_COLOR)
+        return BACKGROUND_COLOR;
     return wallpaper_current( path, ARRAY_SIZE(path) ) ? BACKGROUND_PICTURE : BACKGROUND_COLOR;
 }
 
@@ -131,10 +250,13 @@ static void history_add( const WCHAR *path )
     free( list );
 }
 
-/* Windows' own: %WINDIR%\Web\Wallpaper\<theme>\*, as Windows 11 lists them */
+/* Windows' own: %WINDIR%\Web\Wallpaper\<theme>\* (photos, GIFs and videos) */
 UINT wallpaper_windows( WCHAR paths[][MAX_PATH], UINT max )
 {
-    static const WCHAR * const types[] = { L"*.jpg", L"*.jpeg", L"*.png", L"*.bmp" };
+    static const WCHAR * const types[] = {
+        L"*.mp4", L"*.m4v", L"*.mov", L"*.webm", L"*.mkv", L"*.gif",
+        L"*.jpg", L"*.jpeg", L"*.png", L"*.bmp"
+    };
     WCHAR dir[MAX_PATH], mask[MAX_PATH];
     WIN32_FIND_DATAW folder, file;
     HANDLE folders, files;
@@ -173,11 +295,49 @@ static void write_fit( HKEY key, int fit )
     RegSetValueExW( key, L"TileWallpaper", 0, REG_SZ, (const BYTE *)tile, 2 * sizeof(WCHAR) );
 }
 
-/* a picture (or the one shown, path NULL), filling the desktop so */
+/* a picture, GIF or video (or Fit change when path is NULL) */
 BOOL wallpaper_set( const WCHAR *path, int fit )
 {
     WCHAR current[MAX_PATH];
     HKEY key;
+
+    if (!path && live_wallpaper_active( current, ARRAY_SIZE(current) ))
+    {
+        if (fit >= 0 && fit < FIT_COUNT)
+        {
+            HKEY wkey;
+            DWORD f = (DWORD)fit;
+            if (!RegCreateKeyExW( HKEY_CURRENT_USER, LIVE_WALL_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &wkey, NULL ))
+            {
+                RegSetValueExW( wkey, L"Fit", 0, REG_DWORD, (const BYTE *)&f, sizeof(f) );
+                RegCloseKey( wkey );
+            }
+            if (!RegCreateKeyExW( HKEY_CURRENT_USER, DESKTOP_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL ))
+            {
+                write_fit( key, fit );
+                RegCloseKey( key );
+            }
+            live_wallpaper_reload();
+        }
+        return TRUE;
+    }
+
+    if (path && is_live_ext( path ))
+    {
+        if (fit >= 0 && fit < FIT_COUNT)
+        {
+            HKEY wkey;
+            DWORD f = (DWORD)fit;
+            if (!RegCreateKeyExW( HKEY_CURRENT_USER, LIVE_WALL_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &wkey, NULL ))
+            {
+                RegSetValueExW( wkey, L"Fit", 0, REG_DWORD, (const BYTE *)&f, sizeof(f) );
+                RegCloseKey( wkey );
+            }
+        }
+        return live_wallpaper_set( path );
+    }
+
+    live_wallpaper_stop();
 
     if (!path)
     {
@@ -217,7 +377,12 @@ void desktop_color_set( COLORREF color, BOOL remove_picture )
         RegSetValueExW( key, L"Background", 0, REG_SZ, (const BYTE *)text, (lstrlenW( text ) + 1) * sizeof(WCHAR) );
         RegCloseKey( key );
     }
-    if (!remove_picture) return;
+    if (!remove_picture)
+    {
+        if (live_wallpaper_active( NULL, 0 )) live_wallpaper_reload();
+        return;
+    }
+    live_wallpaper_stop();
     SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, (void *)L"", SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE );
     set_type( BACKGROUND_COLOR );
 }

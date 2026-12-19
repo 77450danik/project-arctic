@@ -85,6 +85,9 @@ static void preset_look( struct look *look )
 {
     look->blur = LOOK_BLUR_DEFAULT;
     look->text = TEXT_AUTO;
+    /* Windows 11's line on the taskbar's edge: SurfaceStrokeColorDefault */
+    look->edge_color = RGB( 0x75, 0x75, 0x75 );
+    look->edge_opacity = 40;
     switch (look->preset)
     {
     /* the looks of Windows 10 and 11 are light or dark with the mode of
@@ -95,9 +98,12 @@ static void preset_look( struct look *look )
         look->opacity = 75;
         break;
     case PRESET_WIN11:
-        look->effect = ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND;
-        look->color = system_mode_light() ? RGB( 0xf3, 0xf3, 0xf3 ) : RGB( 0x1c, 0x1c, 0x1c );
-        look->opacity = 85;
+        /* Windows 11's taskbar exactly: its TaskbarBackground is
+         * AcrylicInAppFillColorBaseBrush (WinUI): tint #202020 at 0.5, or
+         * #F3F3F3 at 0 in light mode; dwm.exe adds the luminosity opacity */
+        look->effect = ARCTIC_ACCENT_WIN11_ACRYLIC_BASE;
+        look->color = system_mode_light() ? RGB( 0xf3, 0xf3, 0xf3 ) : RGB( 0x20, 0x20, 0x20 );
+        look->opacity = system_mode_light() ? 0 : 50;
         break;
     case PRESET_ACCENT:
         look->effect = ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND;
@@ -146,6 +152,8 @@ static void read_look_values( HKEY key, struct look *look )
     look->blur = max( 1, min( read_dword( key, L"Blur", look->blur ), 100 ) );
     look->text = read_dword( key, L"Text", look->text );
     if (look->text >= TEXT_COUNT) look->text = TEXT_AUTO;
+    look->edge_color = read_dword( key, L"EdgeColor", look->edge_color ) & 0xffffff;
+    look->edge_opacity = min( read_dword( key, L"EdgeOpacity", look->edge_opacity ), 100 );
 }
 
 static void write_look_values( HKEY key, const struct look *look )
@@ -155,6 +163,8 @@ static void write_look_values( HKEY key, const struct look *look )
     write_dword( key, L"Opacity", look->opacity );
     write_dword( key, L"Blur", look->blur );
     write_dword( key, L"Text", look->text );
+    write_dword( key, L"EdgeColor", look->edge_color );
+    write_dword( key, L"EdgeOpacity", look->edge_opacity );
 }
 
 void look_load_taskbar( struct look *look )
@@ -192,6 +202,19 @@ static void save_taskbar_look( const struct look *look )
     RegCloseKey( key );
 }
 
+static BOOL look_is_win11_material( const struct look *look )
+{
+    return look->effect == ARCTIC_ACCENT_WIN11_ACRYLIC_BASE || look->effect == ARCTIC_ACCENT_WIN11_ACRYLIC_DEFAULT;
+}
+
+/* the tint's alpha 0-255: rounded as WinUI rounds a material's opacity */
+static DWORD look_alpha( const struct look *look )
+{
+    if (look->effect == ARCTIC_ACCENT_ENABLE_GRADIENT) return 255;
+    if (look_is_win11_material( look )) return (look->opacity * 255 + 50) / 100;
+    return look->opacity * 255 / 100;
+}
+
 /* sRGB to the light it gives, 0-1 */
 static float linear( BYTE c )
 {
@@ -210,6 +233,9 @@ BOOL look_is_light( const struct look *look )
     if (look->text == TEXT_BLACK) return TRUE;
     tint = 0.2126f * linear( GetRValue( look->color ) ) + 0.7152f * linear( GetGValue( look->color ) ) +
            0.0722f * linear( GetBValue( look->color ) );
+    /* Windows 11's materials take their lightness from the tint whatever its
+     * opacity (the luminosity layer): light #F3F3F3 at 0 is light */
+    if (look_is_win11_material( look )) return tint > 0.18f;
     alpha = look->effect == ARCTIC_ACCENT_ENABLE_GRADIENT ? 1.0f : look->opacity / 100.0f;
     return alpha * tint + (1 - alpha) * behind > 0.18f;
 }
@@ -217,7 +243,7 @@ BOOL look_is_light( const struct look *look )
 /* the window takes the look; light: it draws dark on white */
 static void apply_look( HWND hwnd, const struct look *look, BOOL light )
 {
-    DWORD alpha = look->effect == ARCTIC_ACCENT_ENABLE_GRADIENT ? 255 : look->opacity * 255 / 100;
+    DWORD alpha = look_alpha( look );
     struct arctic_accent_policy policy = { look->effect, 0, 0, 0 };
     struct { DWORD attrib; void *data; SIZE_T size; } attr = { 19 /* WCA_ACCENT_POLICY */, &policy, sizeof(policy) };
     DWORD blur = look->blur, keyed_light = light;
@@ -248,6 +274,17 @@ static BOOL taskbar_light, taskbar_can_be_light;
 
 static void apply_taskbar( HWND tray, const struct look *look )
 {
+    /* the line on its edge, 0xAABBGGRR: 0 for Windows 11's own, a colour
+     * with alpha 0 for none */
+    DWORD edge = 0;
+
+    if (look->preset == PRESET_CUSTOM)
+    {
+        edge = ((look->edge_opacity * 255 + 50) / 100) << 24 | (GetBValue( look->edge_color ) << 16) |
+               (GetGValue( look->edge_color ) << 8) | GetRValue( look->edge_color );
+        if (!(edge >> 24)) edge = 1;
+    }
+    DwmSetWindowAttribute( tray, DWMWA_ARCTIC_EDGE, &edge, sizeof(edge) );
     taskbar_light = taskbar_can_be_light && look_is_light( look );
     apply_look( tray, look, taskbar_light );
 }
@@ -308,9 +345,20 @@ BOOL WINAPI ArcticGetShellLook( DWORD *effect, DWORD *rgb, DWORD *alpha )
     struct look look;
 
     look_load_taskbar( &look );
+    if (look_is_win11_material( &look ))
+    {
+        /* what paints its own backdrop knows the acrylic of Windows 10: the
+         * material's tint at its luminosity opacity comes closest */
+        BOOL light = look_is_light( &look );
+        if (effect) *effect = ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND;
+        if (rgb) *rgb = look.color & 0xffffff;
+        if (alpha) *alpha = look.effect == ARCTIC_ACCENT_WIN11_ACRYLIC_BASE ? (light ? 230 : 245)
+                                                                            : (light ? 217 : 245);
+        return TRUE;
+    }
     if (effect) *effect = look.effect;
     if (rgb) *rgb = look.color & 0xffffff;
-    if (alpha) *alpha = look.effect == ARCTIC_ACCENT_ENABLE_GRADIENT ? 255 : look.opacity * 255 / 100;
+    if (alpha) *alpha = look_alpha( &look );
     return TRUE;
 }
 
@@ -462,11 +510,13 @@ int look_controls_create( HWND dialog, int y, int first )
 
 void look_controls_show( HWND dialog, int first, const struct look *look, BOOL enabled )
 {
-    BOOL blurs = look->effect == ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND || look->effect == ARCTIC_ACCENT_ENABLE_BLURBEHIND;
+    BOOL win11 = look_is_win11_material( look );
+    BOOL blurs = win11 || look->effect == ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND || look->effect == ARCTIC_ACCENT_ENABLE_BLURBEHIND;
+    DWORD shown = win11 ? ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND : look->effect;  /* Windows 11's materials are acrylic */
     WCHAR text[16];
 
     for (UINT i = 0; i < LOOK_EFFECT_COUNT; i++)
-        if (look_effects[i].effect == look->effect) SendDlgItemMessageW( dialog, first + LC_EFFECT, CB_SETCURSEL, i, 0 );
+        if (look_effects[i].effect == shown) SendDlgItemMessageW( dialog, first + LC_EFFECT, CB_SETCURSEL, i, 0 );
     SendDlgItemMessageW( dialog, first + LC_OPACITY, TBM_SETPOS, TRUE, look->opacity );
     swprintf( text, ARRAY_SIZE(text), L"%lu%%", look->opacity );
     SetDlgItemTextW( dialog, first + LC_OPACITY_VALUE, text );
@@ -554,159 +604,12 @@ BOOL look_controls_draw( int first, const struct look *look, WPARAM wparam, LPAR
 }
 
 /**********************************************************************
- *          The page
- */
-
-#define ID_LOOK_FIRST 1300
-
-struct page
-{
-    HWND tray;
-    struct look look;
-    BOOL filling;
-};
-
-/* the look on the page while it is open, applied or not, for the Start
- * menu's page beside it */
-static struct page *open_page;
-
-void taskbar_page_look( struct look *look )
-{
-    if (open_page) *look = open_page->look;
-    else look_load_taskbar( look );
-}
-
-static void show_look( HWND dialog, struct page *page )
-{
-    page->filling = TRUE;
-    SendDlgItemMessageW( dialog, ID_PRESET, CB_SETCURSEL, page->look.preset, 0 );
-    look_controls_show( dialog, ID_LOOK_FIRST, &page->look, TRUE );
-    page->filling = FALSE;
-}
-
-/* a change of effect, colour, opacity or blur makes the look Custom */
-static void changed( HWND dialog, struct page *page, BOOL to_custom )
-{
-    if (page->filling) return;
-    if (to_custom) page->look.preset = PRESET_CUSTOM;
-    show_look( dialog, page );
-    SendMessageW( GetParent( dialog ), PSM_CHANGED, (WPARAM)dialog, 0 );
-    /* as Windows' personalization does, the taskbar shows it at once */
-    if (page->tray)
-    {
-        apply_taskbar( page->tray, &page->look );
-        /* its icons too */
-        PostMessageW( HWND_BROADCAST, RegisterWindowMessageW( L"ArcticShellLookChanged" ), 0, 0 );
-    }
-}
-
-static void init_page( HWND dialog, struct page *page )
-{
-    HWND combo;
-
-    add_dialog_control( dialog, L"STATIC", load_string( IDS_LOOK_INTRO ), 0, 7, 7, 238, 20, -1 );
-    add_dialog_control( dialog, L"STATIC", load_string( IDS_LOOK_PRESET ), SS_CENTERIMAGE, 7, 30, 66, 14, -1 );
-    combo = add_dialog_control( dialog, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, 76, 30, 169, 120,
-                                ID_PRESET );
-    for (int i = 0; i < PRESET_COUNT; i++) SendMessageW( combo, CB_ADDSTRING, 0, (LPARAM)load_string( preset_names[i] ) );
-    look_controls_create( dialog, 52, ID_LOOK_FIRST );
-    add_dialog_control( dialog, L"STATIC", load_string( IDS_LOOK_NOTE ), 0, 7, 160, 238, 40, -1 );
-    look_load_taskbar( &page->look );
-    open_page = page;
-    show_look( dialog, page );
-}
-
-static INT_PTR WINAPI page_proc( HWND dialog, UINT msg, WPARAM wparam, LPARAM lparam )
-{
-    struct page *page = (struct page *)GetWindowLongPtrW( dialog, DWLP_USER );
-
-    switch (msg)
-    {
-    case WM_INITDIALOG:
-        page = (struct page *)((PROPSHEETPAGEW *)lparam)->lParam;
-        SetWindowLongPtrW( dialog, DWLP_USER, (LONG_PTR)page );
-        init_page( dialog, page );
-        return TRUE;
-
-    case WM_COMMAND:
-        if (!page) break;
-        if (LOWORD( wparam ) == ID_PRESET)
-        {
-            if (HIWORD( wparam ) != CBN_SELCHANGE) break;
-            page->look.preset = SendDlgItemMessageW( dialog, ID_PRESET, CB_GETCURSEL, 0, 0 );
-            if (page->look.preset != PRESET_CUSTOM)
-            {
-                DWORD text = page->look.text;
-                preset_look( &page->look );
-                page->look.text = text;
-            }
-            changed( dialog, page, FALSE );
-            return TRUE;
-        }
-        if (LOWORD( wparam ) == ID_LOOK_FIRST + LC_TEXT)
-        {
-            /* the text goes with any preset */
-            if (look_controls_command( dialog, ID_LOOK_FIRST, &page->look, msg, wparam, lparam )) changed( dialog, page, FALSE );
-            return TRUE;
-        }
-        if (look_controls_command( dialog, ID_LOOK_FIRST, &page->look, msg, wparam, lparam ))
-        {
-            changed( dialog, page, TRUE );
-            return TRUE;
-        }
-        break;
-
-    case WM_HSCROLL:
-        if (page && look_controls_command( dialog, ID_LOOK_FIRST, &page->look, msg, wparam, lparam ))
-            changed( dialog, page, TRUE );
-        return TRUE;
-
-    case WM_DRAWITEM:
-        if (page && look_controls_draw( ID_LOOK_FIRST, &page->look, wparam, lparam )) return TRUE;
-        break;
-
-    case WM_NOTIFY:
-        if (page && ((NMHDR *)lparam)->code == PSN_APPLY)
-        {
-            save_taskbar_look( &page->look );
-            if (page->tray) ArcticApplyTaskbarLook( page->tray );
-            /* the flyouts take it when they show next; the open ones hear it
-             * now, and the taskbar draws its text anew */
-            PostMessageW( HWND_BROADCAST, RegisterWindowMessageW( L"ArcticShellLookChanged" ), 0, 0 );
-            SetWindowLongPtrW( dialog, DWLP_MSGRESULT, PSNRET_NOERROR );
-            return TRUE;
-        }
-        if (page && ((NMHDR *)lparam)->code == PSN_RESET && page->tray)
-        {
-            /* Cancel: back to what was saved */
-            ArcticApplyTaskbarLook( page->tray );
-            return TRUE;
-        }
-        break;
-    }
-    return FALSE;
-}
-
-static UINT CALLBACK page_callback( HWND hwnd, UINT msg, PROPSHEETPAGEW *psp )
-{
-    struct page *page = (struct page *)psp->lParam;
-
-    if (msg == PSPCB_RELEASE && page)
-    {
-        /* whatever was tried on the page, the taskbar keeps what is saved */
-        if (page->tray) PostMessageW( HWND_BROADCAST, RegisterWindowMessageW( L"ArcticShellLookChanged" ), 0, 0 );
-        if (open_page == page) open_page = NULL;
-        free( page );
-    }
-    return 1;
-}
-
-/**********************************************************************
  *          For the Control Panel's pages of the taskbar (taskbarcpl.dll)
  *
  * A look as values: [0] the preset, [1] the effect (ARCTIC_ACCENT_*), [2]
  * the colour, [3] the opacity, [4] the blur, [5] the text, [6] whether a
- * style of Start takes the taskbar's. which: -1 the taskbar, else a style
+ * style of Start takes the taskbar's, [7] and [8] the colour and opacity of
+ * the line on the taskbar's edge. which: -1 the taskbar, else a style
  * of Start (enum start_style), its own look. Each change shows at once and
  * is kept, as Windows 11's Settings do.
  */
@@ -721,6 +624,8 @@ static void look_from_values( struct look *look, const DWORD *v )
     look->opacity = min( v[3], 100 );
     look->blur = max( 1, min( v[4], 100 ) );
     look->text = v[5] < TEXT_COUNT ? v[5] : TEXT_AUTO;
+    look->edge_color = v[7] & 0xffffff;
+    look->edge_opacity = min( v[8], 100 );
 }
 
 static void look_to_values( const struct look *look, DWORD *v )
@@ -731,6 +636,8 @@ static void look_to_values( const struct look *look, DWORD *v )
     v[3] = look->opacity;
     v[4] = look->blur;
     v[5] = look->text;
+    v[7] = look->edge_color;
+    v[8] = look->edge_opacity;
 }
 
 void WINAPI ArcticLookGet( int which, DWORD *values )
@@ -746,6 +653,7 @@ void WINAPI ArcticLookGet( int which, DWORD *values )
     }
     start_look_load_own( which, &look );
     look_to_values( &look, values );
+    values[7] = values[8] = 0;  /* Start has no edge line */
     values[0] = PRESET_CUSTOM;
     values[6] = start_look_inherits( which );
 }
@@ -805,29 +713,4 @@ BOOL WINAPI ArcticLookChoice( UINT kind, UINT index, DWORD *value, WCHAR *name, 
     }
     if (name && count) lstrcpynW( name, load_string( id ), count );
     return TRUE;
-}
-
-/* an empty page the size of explorer's own (DLUs); its controls are made at run time */
-const struct page_template page_template =
-{
-    { DS_SETFONT | WS_CHILD | WS_CAPTION | DS_3DLOOK | DS_CONTROL, 0, 0, 0, 0, 252, 218 },
-    0, 0, 0, 8, L"MS Shell Dlg",
-};
-
-/* the page "Оформлення" of the taskbar's properties, for explorer to add */
-HPROPSHEETPAGE WINAPI ArcticTaskbarLookPage( HWND tray )
-{
-    PROPSHEETPAGEW psp = { sizeof(psp) };
-    struct page *page = calloc( 1, sizeof(*page) );
-
-    if (!page) return NULL;
-    page->tray = tray;
-    psp.dwFlags = PSP_DLGINDIRECT | PSP_USETITLE | PSP_USECALLBACK;
-    psp.hInstance = startui_instance;
-    psp.pResource = &page_template.header;
-    psp.pfnDlgProc = page_proc;
-    psp.pszTitle = load_string( IDS_LOOK_TITLE );
-    psp.lParam = (LPARAM)page;
-    psp.pfnCallback = page_callback;
-    return CreatePropertySheetPageW( &psp );
 }

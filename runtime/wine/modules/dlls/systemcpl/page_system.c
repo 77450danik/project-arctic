@@ -182,7 +182,8 @@ static void open_properties( struct view *view, UINT_PTR page )
 
 static void open_device_manager( struct view *view, UINT_PTR param )
 {
-    cp_run( L"rundll32.exe", L"devmgr.dll,DeviceManager_ExecuteW" );
+    /* devmgmt.exe: its manifest gives devmgr.dll the visual style */
+    cp_run( L"devmgmt.exe", NULL );
 }
 
 /**********************************************************************

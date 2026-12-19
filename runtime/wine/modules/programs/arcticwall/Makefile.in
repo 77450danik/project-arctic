@@ -1,0 +1,11 @@
+MODULE    = arcticwall.exe
+IMPORTS   = windowscodecs shell32 shlwapi dwmapi user32 gdi32 advapi32 ole32
+EXTRADLLFLAGS = -mwindows -municode
+
+VER_FILEDESCRIPTION_STR = "Arctic Live Wallpaper Engine"
+
+SOURCES = \
+	arcticwall.rc \
+	decoder.c \
+	main.c \
+	player.c

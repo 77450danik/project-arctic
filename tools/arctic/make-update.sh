@@ -146,6 +146,19 @@ if [ "$WINDOWS" = 1 ]; then
             icon_files=$((icon_files + 1))
         done < <(find "$ROOT/runtime/icons" -type f -print0 2>/dev/null)
         echo "the icon themes: $icon_files files differ"
+        # Standard Arctic wallpapers (the 4 animated videos + img0.jpg)
+        PFX_ROOT="$BUILD/prefix/drive_c"
+        while IFS= read -r -d '' f; do
+            rel="Web/Wallpaper/Arctic/${f#"$PFX_ROOT/windows/Web/Wallpaper/Arctic/"}"
+            cmp -s "$f" "$C/Windows/$rel" 2>/dev/null && continue
+            changed+=("$rel")
+            mkdir -p "$(dirname "$U/Windows/$rel")"
+            cp -p "$f" "$U/Windows/$rel"
+        done < <(find "$PFX_ROOT/windows/Web/Wallpaper/Arctic" -type f -print0 2>/dev/null)
+        # Remove obsolete separate Wallpaper Studio app artifacts if present
+        rm -f "$C/ProgramData/Microsoft/Windows/Start Menu/Programs/Живі шпалери (Wallpaper Studio).lnk" \
+              "$C/ProgramData/Arctic/Wallpapers/catalog.json" 2>/dev/null || true
+        rm -rf "$C/ProgramData/Arctic/Wallpapers/bundled" 2>/dev/null || true
     fi
     echo "C:\\Windows: ${#changed[@]} files differ"
     printf '  %s\n' "${changed[@]}"

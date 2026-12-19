@@ -424,6 +424,8 @@ struct look
     DWORD opacity;    /* percent */
     DWORD blur;       /* 1-100, DWMWA_ARCTIC_BLUR */
     DWORD text;       /* enum look_text */
+    COLORREF edge_color;  /* the taskbar's line on its edge that faces the screen (DWMWA_ARCTIC_EDGE) */
+    DWORD edge_opacity;   /* percent; a preset has Windows 11's own */
 };
 
 #define LOOK_EFFECT_COUNT 4
@@ -442,7 +444,6 @@ BOOL start_look_inherits( int style );
 void start_look_load_own( int style, struct look *look );
 void start_look_load( int style, struct look *look );
 void start_look_save( int style, BOOL inherit, const struct look *own );
-void taskbar_page_look( struct look *look );
 
 /* personalize.c: the light and the dark mode */
 BOOL system_mode_light(void);
@@ -473,7 +474,6 @@ struct page_template
     WORD point_size;
     WCHAR face[13];
 };
-extern const struct page_template page_template;
 
 /* How a menu draws over its backdrop: white on black, which dwm.exe keys
  * by brightness, or, over a light look, dark on white, keyed by darkness */
@@ -747,7 +747,6 @@ void items_sync_classic(void);
 extern const GUID wic_factory_clsid, wic_factory_iid, wic_format_pbgra;
 
 /* startpage.c: the page "Меню «Пуск»" of the taskbar's properties */
-HPROPSHEETPAGE WINAPI ArcticStartMenuPage( HWND tray, void (WINAPI *classic_customize)( HWND ) );
 
 /* menu.c: the standard menu, two columns as Windows 7 */
 void menu_toggle( HWND tray, const RECT *button, BOOL click );

@@ -18,7 +18,7 @@
 #define __WINE_ARCTIC_DWM_H
 
 #define ARCTIC_DWM_SECTION     L"Global\\__arctic_dwm"
-#define ARCTIC_DWM_VERSION     3
+#define ARCTIC_DWM_VERSION     5
 
 /* When the screen shows a new frame, as dwm.exe learns it from the display:
  * what DwmGetCompositionTimingInfo and DwmFlush give programs (Chrome paces
@@ -81,6 +81,14 @@ struct arctic_dwm_timing
  * tint) has faded: a DWORD 0-255, 0 for none; what the window draws and its
  * thumbnails stay (Task View fades its backdrop as its pictures fly back) */
 #define DWMWA_ARCTIC_BACKDROP_FADE 0x1006
+/* the private DWMWINDOWATTRIBUTE of the line on the taskbar's edge that faces
+ * the screen: a DWORD 0xAABBGGRR, 0 for Windows 11's own (#66757575); a
+ * colour with alpha 0 draws none */
+#define DWMWA_ARCTIC_EDGE          0x1007
+/* live wallpaper support: 1 on the wallpaper player window (placed at the
+ * bottom behind desktop icons); 2 on the desktop shell window (Progman) so
+ * its RGB(1,2,3) background key becomes transparent over the live layer */
+#define DWMWA_ARCTIC_WALLPAPER     0x1008
 
 struct arctic_caption
 {
@@ -106,6 +114,13 @@ struct arctic_accent_policy
 #define ARCTIC_ACCENT_ENABLE_BLURBEHIND        3
 #define ARCTIC_ACCENT_ENABLE_ACRYLICBLURBEHIND 4
 #define ARCTIC_ACCENT_ENABLE_HOSTBACKDROP      5
+/* Arctic's own: the acrylic materials of Windows 11 exactly, WinUI's
+ * AcrylicInAppFillColorBase (the taskbar) and ...Default (Start, flyouts),
+ * with their luminosity opacity. gradient_color is the tint, its alpha the
+ * tint opacity: Base #202020 at 0.5 or #F3F3F3 at 0, Default #2C2C2C at 0.15
+ * or #FCFCFC at 0; dark or light is told by the tint. */
+#define ARCTIC_ACCENT_WIN11_ACRYLIC_BASE       0x101
+#define ARCTIC_ACCENT_WIN11_ACRYLIC_DEFAULT    0x102
 
 enum arctic_dwm_entry_type
 {
@@ -129,6 +144,8 @@ struct arctic_dwm_window
     UINT32 light;            /* DWMWA_ARCTIC_LIGHT */
     struct arctic_caption caption;  /* DWMWA_ARCTIC_CAPTION */
     UINT32 backdrop_fade;    /* DWMWA_ARCTIC_BACKDROP_FADE */
+    UINT32 edge;             /* DWMWA_ARCTIC_EDGE */
+    UINT32 wallpaper;        /* DWMWA_ARCTIC_WALLPAPER */
 };
 
 struct arctic_dwm_thumbnail
