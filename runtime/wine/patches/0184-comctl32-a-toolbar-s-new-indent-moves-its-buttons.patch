@@ -1,0 +1,19 @@
+From: Arctic <arctic@localhost>
+Subject: [PATCH] comctl32: A toolbar's new indent moves its buttons.
+
+TB_SETINDENT wrote the indent first and then compared it with itself, so the
+buttons were never laid out anew; they moved only when something else did it.
+With the taskbar in the middle, the pinned programs stood half under Task View
+once the last window was closed (tests/tools/taskbar-gap.py).
+---
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -4812,8 +4812,6 @@
+ static LRESULT
+ TOOLBAR_SetIndent (TOOLBAR_INFO *infoPtr, INT nIndent)
+ {
+-    infoPtr->nIndent = nIndent;
+-
+     TRACE("\n");
+ 
+     /* process only on indent changing */
