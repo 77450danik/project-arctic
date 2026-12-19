@@ -1,0 +1,27 @@
+Windows Registry Editor Version 5.00
+
+; Device Manager: devmgmt.msc, as Windows opens it from Run, Win+X and a
+; command line, is Arctic's devmgmt.exe (runtime/wine/modules/programs/devmgmt)
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\devmgmt.msc]
+@="C:\\Windows\\System32\\devmgmt.exe"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\devmgmt.exe]
+@="C:\\Windows\\System32\\devmgmt.exe"
+
+; its item in the Control Panel, as Windows registers it (Microsoft.DeviceManager,
+; Hardware and Sound): a command, not a folder
+[HKEY_CLASSES_ROOT\CLSID\{74246bfc-4c96-11d0-abef-0020af6b0b7a}]
+@="Device Manager"
+"LocalizedString"="@C:\\Windows\\System32\\devmgmt.exe,-101"
+"InfoTip"="@C:\\Windows\\System32\\devmgmt.exe,-102"
+"System.ApplicationName"="Microsoft.DeviceManager"
+"System.ControlPanel.Category"="2"
+
+[HKEY_CLASSES_ROOT\CLSID\{74246bfc-4c96-11d0-abef-0020af6b0b7a}\DefaultIcon]
+@="C:\\Windows\\System32\\devmgmt.exe,-1"
+
+[HKEY_CLASSES_ROOT\CLSID\{74246bfc-4c96-11d0-abef-0020af6b0b7a}\Shell\Open\Command]
+@="C:\\Windows\\System32\\devmgmt.exe"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace\{74246bfc-4c96-11d0-abef-0020af6b0b7a}]
+@="Device Manager"

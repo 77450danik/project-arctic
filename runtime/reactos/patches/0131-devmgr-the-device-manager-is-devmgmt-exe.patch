@@ -1,0 +1,512 @@
+From: Project Arctic
+Subject: [PATCH] devmgr: the Device Manager is devmgmt.exe.
+
+DeviceManager_Execute drew ReactOS's Device Manager of another era in the
+caller's process. Windows starts devmgmt.msc, a program of its own; Arctic's
+is devmgmt.exe (runtime/wine/modules/programs/devmgmt), drawn as Windows 11,
+so the function starts it, for the Sound and Network pages and sysdm, and
+for any program that calls it.
+
+The property pages devmgr.dll still has speak Ukrainian as Windows 11's, and
+their messages say Windows.
+---
+diff -ruN a/dll/win32/devmgr/api.cpp b/dll/win32/devmgr/api.cpp
+--- a/dll/win32/devmgr/api.cpp	2026-11-29 05:18:57.313010100 +0100
++++ b/dll/win32/devmgr/api.cpp	2026-11-29 05:19:25.916009300 +0100
+@@ -613,10 +613,29 @@
+                        LPCWSTR lpMachineName,
+                        int nCmdShow)
+ {
+-    // FIXME: Call mmc with devmgmt.msc
++    /* Arctic: the Device Manager is a program of its own, as Windows starts
++     * devmgmt.msc: Arctic's devmgmt.exe, which Windows 11's would be */
++    WCHAR Path[MAX_PATH + 32], CommandLine[MAX_PATH + 40];
++    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
++    PROCESS_INFORMATION ProcessInfo;
++    UINT Length;
+ 
+-    CDeviceManager DevMgr;
+-    return DevMgr.Create(hWndParent, hInst, lpMachineName, nCmdShow);
++    UNREFERENCED_PARAMETER(hWndParent);
++    UNREFERENCED_PARAMETER(hInst);
++    UNREFERENCED_PARAMETER(lpMachineName);
++
++    Length = GetSystemDirectoryW(Path, MAX_PATH);
++    if (!Length || Length >= MAX_PATH)
++        return FALSE;
++    StringCchCatW(Path, _countof(Path), L"\\devmgmt.exe");
++    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%s\"", Path);
++    StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
++    StartupInfo.wShowWindow = (WORD)nCmdShow;
++    if (!CreateProcessW(Path, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
++        return FALSE;
++    CloseHandle(ProcessInfo.hThread);
++    CloseHandle(ProcessInfo.hProcess);
++    return TRUE;
+ }
+ 
+ 
+diff -ruN a/dll/win32/devmgr/lang/en-US.rc b/dll/win32/devmgr/lang/en-US.rc
+--- a/dll/win32/devmgr/lang/en-US.rc	2026-11-29 05:18:57.138010100 +0100
++++ b/dll/win32/devmgr/lang/en-US.rc	2026-11-29 05:19:12.740009700 +0100
+@@ -39,61 +39,61 @@
+ BEGIN
+     IDS_DEV_NO_PROBLEM "This device is working properly."
+     IDS_DEV_NOT_CONFIGURED "This device is not configured correctly."
+-    IDS_DEV_DEVLOADER_FAILED "ReactOS could not load the driver for this device because the computer is reporting two %1 bus types."
++    IDS_DEV_DEVLOADER_FAILED "Windows could not load the driver for this device because the computer is reporting two %1 bus types."
+     IDS_DEV_DEVLOADER_FAILED2 "The %1 device loader(s) for this device could not load the device driver."
+     IDS_DEV_OUT_OF_MEMORY "The driver for this device may be bad, or your system may be running low on memory or other resources."
+     IDS_DEV_ENTRY_IS_WRONG_TYPE "This device is not working properly because one of its drivers may be bad, or your registry may be bad."
+-    IDS_DEV_LACKED_ARBITRATOR "The driver for this device requested a resource that ReactOS does not know how to handle."
++    IDS_DEV_LACKED_ARBITRATOR "The driver for this device requested a resource that Windows does not know how to handle."
+     IDS_DEV_BOOT_CONFIG_CONFLICT "Another device is using the resources this device needs."
+     IDS_DEV_FAILED_FILTER "The drivers for this device need to be reinstalled."
+-    IDS_DEV_DEVLOADER_NOT_FOUND "This device is not working properly because ReactOS cannot load the file %1 that loads the drivers for the device."
++    IDS_DEV_DEVLOADER_NOT_FOUND "This device is not working properly because Windows cannot load the file %1 that loads the drivers for the device."
+     IDS_DEV_DEVLOADER_NOT_FOUND2 "This device is not working properly because the file %1 that loads the drivers for this device is bad."
+     IDS_DEV_DEVLOADER_NOT_FOUND3 "Device failure: Try changing the driver for this device. If that doesn't work, see your hardware documentation."
+     IDS_DEV_INVALID_DATA "This device is not working properly because the BIOS in your computer is reporting the resources for the device incorrectly."
+     IDS_DEV_INVALID_DATA2 "This device is not working properly because the BIOS in the device is reporting the resources for the device incorrectly. "
+     IDS_DEV_FAILED_START "This device is either not present, not working properly, or does not have all the drivers installed."
+-    IDS_DEV_LIAR "ReactOS stopped responding while attempting to start this device, and therefore will never attempt to start this device again."
++    IDS_DEV_LIAR "Windows stopped responding while attempting to start this device, and therefore will never attempt to start this device again."
+     IDS_DEV_NORMAL_CONFLICT "This device cannot find any free %1 resources to use."
+     IDS_DEV_NOT_VERIFIED "This device is either not present, not working properly, or does not have all the drivers installed."
+     IDS_DEV_NEED_RESTART "This device cannot work properly until you restart your computer."
+     IDS_DEV_REENUMERATION "This device is causing a resource conflict."
+-    IDS_DEV_PARTIAL_LOG_CONF "ReactOS could not identify all the resources this device uses."
++    IDS_DEV_PARTIAL_LOG_CONF "Windows could not identify all the resources this device uses."
+     IDS_DEV_UNKNOWN_RESOURCE "The driver information file %1 is telling this child device to use a resource that the parent device does not have or recognize."
+     IDS_DEV_REINSTALL "The drivers for this device need to be reinstalled."
+     IDS_DEV_REGISTRY "Your registry may be bad."
+-    IDS_DEV_WILL_BE_REMOVED "ReactOS is removing this device."
++    IDS_DEV_WILL_BE_REMOVED "Windows is removing this device."
+     IDS_DEV_DISABLED "This device is not started."
+     IDS_DEV_DISABLED2 "This device is disabled."
+     IDS_DEV_DEVLOADER_NOT_READY "The loaders for this device cannot load the required drivers."
+     IDS_DEV_DEVLOADER_NOT_READY2 "" /* unused */
+     IDS_DEV_DEVLOADER_NOT_READY3 "" /* unused */
+     IDS_DEV_DEVICE_NOT_THERE "This device is either not present, not working properly, or does not have all the drivers installed."
+-    IDS_DEV_MOVED "ReactOS is in the process of setting up this device."
+-    IDS_DEV_TOO_EARLY "ReactOS is in the process of setting up this device."
+-    IDS_DEV_NO_VALID_LOG_CONF "ReactOS can't specify the resources for this device."
++    IDS_DEV_MOVED "Windows is in the process of setting up this device."
++    IDS_DEV_TOO_EARLY "Windows is in the process of setting up this device."
++    IDS_DEV_NO_VALID_LOG_CONF "Windows can't specify the resources for this device."
+     IDS_DEV_FAILED_INSTALL "The drivers for this device are not installed."
+     IDS_DEV_HARDWARE_DISABLED "This device is disabled because the BIOS for the device did not give it any resources."
+     IDS_DEV_CANT_SHARE_IRQ "This device is using an Interrupt Request (IRQ) resource that is in use by another device and cannot be shared.\nYou must change the conflicting setting or remove the real-mode driver causing the conflict."
+-    IDS_DEV_FAILED_ADD "This device is not working properly because ReactOS cannot load the drivers required for this device."
+-    IDS_DEV_DISABLED_SERVICE "ReactOS cannot install the drivers for this device because it cannot access the drive or network location that has the setup files on it."
++    IDS_DEV_FAILED_ADD "This device is not working properly because Windows cannot load the drivers required for this device."
++    IDS_DEV_DISABLED_SERVICE "Windows cannot install the drivers for this device because it cannot access the drive or network location that has the setup files on it."
+     IDS_DEV_TRANSLATION_FAILED "This device isn't responding to its driver."
+-    IDS_DEV_NO_SOFTCONFIG "ReactOS cannot determine the settings for this device. Consult the documentation that came with this device and use the Resource tab to set the configuration."
++    IDS_DEV_NO_SOFTCONFIG "Windows cannot determine the settings for this device. Consult the documentation that came with this device and use the Resource tab to set the configuration."
+     IDS_DEV_BIOS_TABLE "Your computer's system firmware does not include enough information to properly configure and use this device.\nTo use this device, contact your computer manufacturer to obtain a firmware or BIOS update."
+     IDS_DEV_IRQ_TRANSLATION_FAILED "This device is requesting a PCI interrupt but is configured for an ISA interrupt (or vice versa).\nPlease use the computer's system setup program to reconfigure the interrupt for this device."
+-    IDS_DEV_FAILED_DRIVER_ENTRY "ReactOS cannot initialize the device driver for this hardware."
+-    IDS_DEV_DRIVER_FAILED_PRIOR_UNLOAD "ReactOS cannot load the device driver for this hardware because a previous instance of the device driver is still in memory."
+-    IDS_DEV_DRIVER_FAILED_LOAD "ReactOS cannot load the device driver for this hardware. The driver may be corrupted or missing."
+-    IDS_DEV_DRIVER_SERVICE_KEY_INVALID "ReactOS cannot access this hardware because its service key information in the registry is missing or recorded incorrectly."
+-    IDS_DEV_LEGACY_SERVICE_NO_DEVICES "ReactOS successfully loaded the device driver for this hardware but cannot find the hardware device."
+-    IDS_DEV_DUPLICATE_DEVICE "ReactOS cannot load the device driver for this hardware because there is a duplicate device already running in the system."
+-    IDS_DEV_FAILED_POST_START "ReactOS has stopped this device because it has reported problems."
++    IDS_DEV_FAILED_DRIVER_ENTRY "Windows cannot initialize the device driver for this hardware."
++    IDS_DEV_DRIVER_FAILED_PRIOR_UNLOAD "Windows cannot load the device driver for this hardware because a previous instance of the device driver is still in memory."
++    IDS_DEV_DRIVER_FAILED_LOAD "Windows cannot load the device driver for this hardware. The driver may be corrupted or missing."
++    IDS_DEV_DRIVER_SERVICE_KEY_INVALID "Windows cannot access this hardware because its service key information in the registry is missing or recorded incorrectly."
++    IDS_DEV_LEGACY_SERVICE_NO_DEVICES "Windows successfully loaded the device driver for this hardware but cannot find the hardware device."
++    IDS_DEV_DUPLICATE_DEVICE "Windows cannot load the device driver for this hardware because there is a duplicate device already running in the system."
++    IDS_DEV_FAILED_POST_START "Windows has stopped this device because it has reported problems."
+     IDS_DEV_HALTED "An application or service has shut down this hardware device."
+     IDS_DEV_PHANTOM "Currently, this hardware device is not connected to the computer."
+-    IDS_DEV_SYSTEM_SHUTDOWN "ReactOS cannot gain access to this hardware device because the operating system is in the process of shutting down."
+-    IDS_DEV_HELD_FOR_EJECT "ReactOS cannot use this hardware device because it has been prepared for safe removal, but it has not been removed from the computer"
+-    IDS_DEV_DRIVER_BLOCKED "The software for this device has been blocked from starting because it is known to have problems with ReactOS. Contact the hardware vendor for a new driver."
+-    IDS_DEV_REGISTRY_TOO_LARGE "ReactOS cannot start new hardware devices because the system hive is too large (exceeds the Registry Size Limit)."
+-    IDS_DEV_SETPROPERTIES_FAILED "ReactOS wasn't able to change the settings of this device."
++    IDS_DEV_SYSTEM_SHUTDOWN "Windows cannot gain access to this hardware device because the operating system is in the process of shutting down."
++    IDS_DEV_HELD_FOR_EJECT "Windows cannot use this hardware device because it has been prepared for safe removal, but it has not been removed from the computer"
++    IDS_DEV_DRIVER_BLOCKED "The software for this device has been blocked from starting because it is known to have problems with Windows. Contact the hardware vendor for a new driver."
++    IDS_DEV_REGISTRY_TOO_LARGE "Windows cannot start new hardware devices because the system hive is too large (exceeds the Registry Size Limit)."
++    IDS_DEV_SETPROPERTIES_FAILED "Windows wasn't able to change the settings of this device."
+ END
+ 
+ STRINGTABLE
+@@ -287,7 +287,7 @@
+ 
+ STRINGTABLE
+ BEGIN
+-  IDS_APPNAME               "ReactOS Device Manager"
++  IDS_APPNAME               "Device Manager"
+   IDS_APP_AUTHORS           "Copyright 2015 Ged Murphy"
+   IDS_CONFIRM_DISABLE       "Disabling this device will cause it to stop functioning.\nDo you really want to disable it?"
+   IDS_CONFIRM_UNINSTALL     "Warning: You are about to uninstall this device from your system.\nDo you want to continue?"
+@@ -333,7 +333,7 @@
+   IDS_HINT_UPDATE       " Launches the Update Driver Software wizard for the selected device."
+   IDS_HINT_UNINSTALL    " Uninstalls the driver for the selected device."
+   IDS_HINT_ADD          " Adds a legacy (non-Plug and Play) device to the computer."
+-  IDS_HINT_ABOUT        " About ReactOS Device Manager."
++  IDS_HINT_ABOUT        " About Device Manager."
+   IDS_HINT_EXIT         " Exits the program."
+ 
+   IDS_HINT_DEV_BY_TYPE  " Displays devices by hardware type."
+@@ -349,3 +349,4 @@
+   IDS_HINT_SYS_MAXIMIZE " Expands this window to fill this screen."
+   IDS_HINT_SYS_CLOSE    " Closes this window."
+ END
++
+diff -ruN a/dll/win32/devmgr/lang/ru-RU.rc b/dll/win32/devmgr/lang/ru-RU.rc
+--- a/dll/win32/devmgr/lang/ru-RU.rc	2026-11-29 05:18:57.140010100 +0100
++++ b/dll/win32/devmgr/lang/ru-RU.rc	2026-11-29 05:19:12.834009700 +0100
+@@ -41,61 +41,61 @@
+ BEGIN
+     IDS_DEV_NO_PROBLEM "Устройство работает нормально."
+     IDS_DEV_NOT_CONFIGURED "Это устройство ещё не настроено."
+-    IDS_DEV_DEVLOADER_FAILED "ReactOS не смогла загрузить драйвер для этого устройства, поскольку компьютер сообщает о наличии двух видов шин %1."
++    IDS_DEV_DEVLOADER_FAILED "Windows не смогла загрузить драйвер для этого устройства, поскольку компьютер сообщает о наличии двух видов шин %1."
+     IDS_DEV_DEVLOADER_FAILED2 "%1 загрузчик(ов) для этого устройства не могут загрузить драйвер."
+     IDS_DEV_OUT_OF_MEMORY "Драйвер для данного устройства может быть поврежден, или в системе недостаточно памяти или иных ресурсов."
+     IDS_DEV_ENTRY_IS_WRONG_TYPE "Это устройство работает неправильно. Один из драйверов или реестр системы поврежден."
+-    IDS_DEV_LACKED_ARBITRATOR "Драйвер данного устройства требует ресурсов, которые не могут поддерживаться ReactOS."
++    IDS_DEV_LACKED_ARBITRATOR "Драйвер данного устройства требует ресурсов, которые не могут поддерживаться Windows."
+     IDS_DEV_BOOT_CONFIG_CONFLICT "Конфигурация загрузки для этого устройства конфликтует с другими устройствами."
+     IDS_DEV_FAILED_FILTER "Драйверы для этого устройства должны быть переустановлены."
+-    IDS_DEV_DEVLOADER_NOT_FOUND "Это устройство работает неправильно, поскольку в ReactOS не может загрузить файл %1, загружающий драйверы для устройства."
++    IDS_DEV_DEVLOADER_NOT_FOUND "Это устройство работает неправильно, поскольку в Windows не может загрузить файл %1, загружающий драйверы для устройства."
+     IDS_DEV_DEVLOADER_NOT_FOUND2 "Это устройство работает неправильно, поскольку файл %1, загружающий драйверы для него, поврежден."
+     IDS_DEV_DEVLOADER_NOT_FOUND3 "Сбой устройства: попробуйте сменить драйвер. Если это не поможет, обратитесь к документации оборудования."
+     IDS_DEV_INVALID_DATA "Это устройство работает неправильно, поскольку BIOS компьютера неверно назначил ресурсы для него."
+     IDS_DEV_INVALID_DATA2 "Это устройство работает неправильно, поскольку BIOS устройства неверно назначил ресурсы для него. "
+     IDS_DEV_FAILED_START "Это устройство отсутствует, работает неправильно или не все драйверы установлены."
+-    IDS_DEV_LIAR "ReactOS перестала отвечать при попытке запуска этого устройства. Система больше не будет пытаться запустить его снова."
++    IDS_DEV_LIAR "Windows перестала отвечать при попытке запуска этого устройства. Система больше не будет пытаться запустить его снова."
+     IDS_DEV_NORMAL_CONFLICT "Устройство не может найти свободные %1  ресурсы для использования"
+     IDS_DEV_NOT_VERIFIED "Данное устройство является неизвестным, работает некорректно или не имеет установленных драйверов."
+     IDS_DEV_NEED_RESTART "Данное устройство не сможет корректно работать до выполнения перезагрузки."
+     IDS_DEV_REENUMERATION "Данное устройство вызвало конфликт ресурсов."
+-    IDS_DEV_PARTIAL_LOG_CONF "ReactOS не может идентифицировать ресурсы, используемые устройством."
++    IDS_DEV_PARTIAL_LOG_CONF "Windows не может идентифицировать ресурсы, используемые устройством."
+     IDS_DEV_UNKNOWN_RESOURCE "Файл информации о драйвере %1 сообщает, что это дочернее устройство использует ресурс, который не может быть распознан родительским устройством или недоступен."
+     IDS_DEV_REINSTALL "Драйверы этого устройства должны быть переустановлены."
+     IDS_DEV_REGISTRY "Ваш системный реестр поврежден."
+-    IDS_DEV_WILL_BE_REMOVED "ReactOS удалит это устройство."
++    IDS_DEV_WILL_BE_REMOVED "Windows удалит это устройство."
+     IDS_DEV_DISABLED "Это устройство не запущено."
+     IDS_DEV_DISABLED2 "Это устройство отключено."
+     IDS_DEV_DEVLOADER_NOT_READY "Загрузчик этого устройства не может загрузить необходимые драйверы."
+     IDS_DEV_DEVLOADER_NOT_READY2 "" /* unused */
+     IDS_DEV_DEVLOADER_NOT_READY3 "" /* unused */
+     IDS_DEV_DEVICE_NOT_THERE "Устройство отсутствует, работает неправильно или для него установлены не все драйверы."
+-    IDS_DEV_MOVED "ReactOS настраивает это устройство."
+-    IDS_DEV_TOO_EARLY "ReactOS настраивает это устройство."
+-    IDS_DEV_NO_VALID_LOG_CONF "ReactOS не может указать ресурсы для этого устройства."
++    IDS_DEV_MOVED "Windows настраивает это устройство."
++    IDS_DEV_TOO_EARLY "Windows настраивает это устройство."
++    IDS_DEV_NO_VALID_LOG_CONF "Windows не может указать ресурсы для этого устройства."
+     IDS_DEV_FAILED_INSTALL "Драйверы для этого устройства не установлены."
+     IDS_DEV_HARDWARE_DISABLED "Это устройство отключено, поскольку BIOS устройства не предоставил никаких ресурсов."
+     IDS_DEV_CANT_SHARE_IRQ "Это устройство использует IRQ-ресурс, который используется другим устройством и не может быть общим.\nВы должны изменить конфликтную настройку или удалить драйвер реального режима, создающий конфликт."
+-    IDS_DEV_FAILED_ADD "This device is not working properly because ReactOS cannot load the drivers required for this device."
+-    IDS_DEV_DISABLED_SERVICE "ReactOS не может установить драйвера для этого устройства, потому что не может получить доступ к месту расположения установочных файлов."
++    IDS_DEV_FAILED_ADD "This device is not working properly because Windows cannot load the drivers required for this device."
++    IDS_DEV_DISABLED_SERVICE "Windows не может установить драйвера для этого устройства, потому что не может получить доступ к месту расположения установочных файлов."
+     IDS_DEV_TRANSLATION_FAILED "Это устройство не отвечает своему драйверу."
+-    IDS_DEV_NO_SOFTCONFIG "ReactOS не удалось определить настройки для этого устройства. Ознакомтесь с его документацией и воспользуйтесь вкладкой Ресурсы для настройки."
++    IDS_DEV_NO_SOFTCONFIG "Windows не удалось определить настройки для этого устройства. Ознакомтесь с его документацией и воспользуйтесь вкладкой Ресурсы для настройки."
+     IDS_DEV_BIOS_TABLE "Микропрограмма вашего компьютера не содержит необходимой информации для правильной настройки и использования данного устройства.\nЧтобы использовать это устройство, обратитесь к изготовителю компьютера для получения обновления микропрограммы или BIOS."
+     IDS_DEV_IRQ_TRANSLATION_FAILED "Это устройство запрашивет прерываение PCI, но настроено на прерывания ISA (или наоборот).\nВоспользуйтесь программой системной настройки для перенастройки прерываний для данного устройства."
+-    IDS_DEV_FAILED_DRIVER_ENTRY "ReactOS не может инициализировать драйвер устройства для данного оборудования."
+-    IDS_DEV_DRIVER_FAILED_PRIOR_UNLOAD "ReactOS не может загрузить драйвер устройства, поскольку предыдущий экземпляр этого драйвера не выгружен из памяти."
+-    IDS_DEV_DRIVER_FAILED_LOAD "ReactOS не может загрузить драйвер устройства. Возможно, драйвер поврежден или отсутствует."
+-    IDS_DEV_DRIVER_SERVICE_KEY_INVALID "ReactOS не может получить доступ к этому устройству, поскольку сведения о его службе в реестре отсутствуют или введены неправильно."
+-    IDS_DEV_LEGACY_SERVICE_NO_DEVICES "ReactOS успешно загрузил драйвер устройства, но не может найти соответствующее ему оборудование."
+-    IDS_DEV_DUPLICATE_DEVICE "ReactOS не может загрузить драйвер устройства, поскольку такое же устройство уже работает в системе."
+-    IDS_DEV_FAILED_POST_START "ReactOS остановил данное устройство, так как в его работе обнаружились проблемы."
++    IDS_DEV_FAILED_DRIVER_ENTRY "Windows не может инициализировать драйвер устройства для данного оборудования."
++    IDS_DEV_DRIVER_FAILED_PRIOR_UNLOAD "Windows не может загрузить драйвер устройства, поскольку предыдущий экземпляр этого драйвера не выгружен из памяти."
++    IDS_DEV_DRIVER_FAILED_LOAD "Windows не может загрузить драйвер устройства. Возможно, драйвер поврежден или отсутствует."
++    IDS_DEV_DRIVER_SERVICE_KEY_INVALID "Windows не может получить доступ к этому устройству, поскольку сведения о его службе в реестре отсутствуют или введены неправильно."
++    IDS_DEV_LEGACY_SERVICE_NO_DEVICES "Windows успешно загрузил драйвер устройства, но не может найти соответствующее ему оборудование."
++    IDS_DEV_DUPLICATE_DEVICE "Windows не может загрузить драйвер устройства, поскольку такое же устройство уже работает в системе."
++    IDS_DEV_FAILED_POST_START "Windows остановил данное устройство, так как в его работе обнаружились проблемы."
+     IDS_DEV_HALTED "Приложение или служба отключили данное устройство."
+     IDS_DEV_PHANTOM "В настоящее время данное устройство не подключено к компьютеру."
+-    IDS_DEV_SYSTEM_SHUTDOWN "ReactOS не может получить доступа к устройству, потому что идет завершение работы системы."
+-    IDS_DEV_HELD_FOR_EJECT "ReactOS не может использовать это устройство, потому что оно подготовлено для безопасного извлечения, но ещё не было извлечено."
++    IDS_DEV_SYSTEM_SHUTDOWN "Windows не может получить доступа к устройству, потому что идет завершение работы системы."
++    IDS_DEV_HELD_FOR_EJECT "Windows не может использовать это устройство, потому что оно подготовлено для безопасного извлечения, но ещё не было извлечено."
+     IDS_DEV_DRIVER_BLOCKED "Запуск программного обеспечения для этого устройства был отменен, поскольку оно имеет известные проблемы с совместимостью. Свяжитесь с производителем устройства для получения обновленного драйвера."
+-    IDS_DEV_REGISTRY_TOO_LARGE "ReactOS не может запустить новые устройства, поскольку улей реестра занимает слишком много места (превышен лимит размера реестра (Registry Size Limit))."
+-    IDS_DEV_SETPROPERTIES_FAILED "ReactOS не может изменить настройки этого устройства."
++    IDS_DEV_REGISTRY_TOO_LARGE "Windows не может запустить новые устройства, поскольку улей реестра занимает слишком много места (превышен лимит размера реестра (Registry Size Limit))."
++    IDS_DEV_SETPROPERTIES_FAILED "Windows не может изменить настройки этого устройства."
+ END
+ 
+ STRINGTABLE
+@@ -289,7 +289,7 @@
+ 
+ STRINGTABLE
+ BEGIN
+-  IDS_APPNAME               "Диспетчер устройств ReactOS"
++  IDS_APPNAME               "Диспетчер устройств"
+   IDS_APP_AUTHORS           "Copyright 2015 Ged Murphy"
+   IDS_CONFIRM_DISABLE       "Отключение устройства означает, что оно перестанет работать.\nОтключить устройство?"
+   IDS_CONFIRM_UNINSTALL     "Предупреждение: Сейчас устройство будет удалено из системы.\nВы хотите продолжить?"
+@@ -335,7 +335,7 @@
+   IDS_HINT_UPDATE       " Запуск мастера обновления драйверов для выделенного устройства."
+   IDS_HINT_UNINSTALL    " Удаление драйвера для выбранного устройства."
+   IDS_HINT_ADD          " Добавить старое (не Plug-and-Play) устройство на этот компьютер."
+-  IDS_HINT_ABOUT        " О программе ""Диспетчер устройств ReactOS""."
++  IDS_HINT_ABOUT        " О программе ""Диспетчер устройств""."
+   IDS_HINT_EXIT         " Выход из программы."
+ 
+   IDS_HINT_DEV_BY_TYPE  " Показывает устройства, отсортированные по типу оборудования."
+@@ -351,3 +351,4 @@
+   IDS_HINT_SYS_MAXIMIZE " Разворачивает это окно на весь экран."
+   IDS_HINT_SYS_CLOSE    " Закрывает это окно."
+ END
++
+diff -ruN a/dll/win32/devmgr/lang/uk-UA.rc b/dll/win32/devmgr/lang/uk-UA.rc
+--- a/dll/win32/devmgr/lang/uk-UA.rc	2026-11-29 05:18:57.137010100 +0100
++++ b/dll/win32/devmgr/lang/uk-UA.rc	2026-11-29 05:19:12.926009700 +0100
+@@ -47,61 +47,61 @@
+ BEGIN
+     IDS_DEV_NO_PROBLEM "Цей пристрій працює нормально."
+     IDS_DEV_NOT_CONFIGURED "Цей пристрій не налаштований правильно."
+-    IDS_DEV_DEVLOADER_FAILED "ReactOS не може завантажити драйвер для цього пристрою, тому що система повідомляє про два види шин типу %1."
++    IDS_DEV_DEVLOADER_FAILED "Windows не може завантажити драйвер для цього пристрою, тому що система повідомляє про два види шин типу %1."
+     IDS_DEV_DEVLOADER_FAILED2 "Система завантаження обладнання %1 не може завантажити драйвер цього пристрою."
+     IDS_DEV_OUT_OF_MEMORY "Драйвер для цього пристрою є несправним або системі бракує пам'яті чи інших ресурсів."
+     IDS_DEV_ENTRY_IS_WRONG_TYPE "Цей пристрій працює неправильно, оскільки один з його драйверів або реєстр є несправними."
+-    IDS_DEV_LACKED_ARBITRATOR "Драйвер для цього пристрою вимагає ресурсів, з якими ReactOS не вміє працювати."
++    IDS_DEV_LACKED_ARBITRATOR "Драйвер для цього пристрою вимагає ресурсів, з якими Windows не вміє працювати."
+     IDS_DEV_BOOT_CONFIG_CONFLICT "Інший пристрій використовує ресурси, потрібні цьому пристрою."
+     IDS_DEV_FAILED_FILTER "Драйвери цього пристрою треба переустановити."
+-    IDS_DEV_DEVLOADER_NOT_FOUND "Цей пристрій працює неправильно, оскільки ReactOS не може завантажити файл %1 , який завантажує драйвери пристрою."
++    IDS_DEV_DEVLOADER_NOT_FOUND "Цей пристрій працює неправильно, оскільки Windows не може завантажити файл %1 , який завантажує драйвери пристрою."
+     IDS_DEV_DEVLOADER_NOT_FOUND2 "Цей пристрій працює неправильно, оскільки файл %1 , який завантажує драйвери пристрою, є несправним."
+     IDS_DEV_DEVLOADER_NOT_FOUND3 "Помилка пристрою: Спробуйте змінити драйвер цього пристрою. Якщо це не допомагає, дивіться документацію пристрою."
+     IDS_DEV_INVALID_DATA "Цей пристрій працює неправильно, оскільки BIOS комп'ютера невірно передає ресурси для пристрою."
+     IDS_DEV_INVALID_DATA2 "Цей пристрій працює неправильно, оскільки BIOS пристрою невірно передає ресурси для пристрою. "
+     IDS_DEV_FAILED_START "Цей пристрій відсутній, працює некоректно або не має всіх встановлених драйверів."
+-    IDS_DEV_LIAR "ReactOS не відповідає на запити при спробі запуску цього пристрою, і тому ніколи не буде намагатися запустити цей пристрій знов."
++    IDS_DEV_LIAR "Windows не відповідає на запити при спробі запуску цього пристрою, і тому ніколи не буде намагатися запустити цей пристрій знов."
+     IDS_DEV_NORMAL_CONFLICT "Цей пристрій не може знайти вільних %1 ресурсів для їх використання."
+     IDS_DEV_NOT_VERIFIED "Цей пристрій відсутній, працює некоректно або не має всіх встановлених драйверів."
+     IDS_DEV_NEED_RESTART "Цей пристрій не зможе коректно працювати, поки ви не перезавантажите комп'ютер."
+     IDS_DEV_REENUMERATION "Цей пристрій спричинив конфлікт ресурсів."
+-    IDS_DEV_PARTIAL_LOG_CONF "ReactOS не може розпізнати всі ресурси, які використовуються пристроєм."
++    IDS_DEV_PARTIAL_LOG_CONF "Windows не може розпізнати всі ресурси, які використовуються пристроєм."
+     IDS_DEV_UNKNOWN_RESOURCE "Інформаційний файл пристрою %1 каже цьому похідному пристрою використати ресурс, якого батьківський пристрій не має чи не розпізнає."
+     IDS_DEV_REINSTALL "Драйвери цього пристрою треба переустановити."
+     IDS_DEV_REGISTRY "Ваш системний реєстр може бути пошкоджений."
+-    IDS_DEV_WILL_BE_REMOVED "ReactOS видалить цей пристрій."
++    IDS_DEV_WILL_BE_REMOVED "Windows видалить цей пристрій."
+     IDS_DEV_DISABLED "Цей пристрій не запущений."
+     IDS_DEV_DISABLED2 "Цей пристрій відключений."
+     IDS_DEV_DEVLOADER_NOT_READY "Завантажувачі цього пристрою на можуть завантажити необхідні драйвери."
+     IDS_DEV_DEVLOADER_NOT_READY2 "" /* unused */
+     IDS_DEV_DEVLOADER_NOT_READY3 "" /* unused */
+     IDS_DEV_DEVICE_NOT_THERE "Цей пристрій відсутній, працює некоректно або не має всіх встановлених драйверів."
+-    IDS_DEV_MOVED "ReactOS налаштовує цей пристрій."
+-    IDS_DEV_TOO_EARLY "ReactOS налаштовує цей пристрій."
+-    IDS_DEV_NO_VALID_LOG_CONF "ReactOS не може вказати ресурси для цього пристрою."
++    IDS_DEV_MOVED "Windows налаштовує цей пристрій."
++    IDS_DEV_TOO_EARLY "Windows налаштовує цей пристрій."
++    IDS_DEV_NO_VALID_LOG_CONF "Windows не може вказати ресурси для цього пристрою."
+     IDS_DEV_FAILED_INSTALL "Драйвери для цього пристрою не встановлені."
+     IDS_DEV_HARDWARE_DISABLED "Цей пристрій вимкнено, оскільки BIOS не виділив для пристрою ресурсів."
+     IDS_DEV_CANT_SHARE_IRQ "Цей пристрій використувує ресурс Запиту Переривань (IRQ), який використовується іншим пристроєм та не може бути спільним.\nВи повинні змінити конфліктуючі налаштування або видалити драйвер реального режиму, що спричинює конфлікт."
+-    IDS_DEV_FAILED_ADD "This device is not working properly because ReactOS cannot load the drivers required for this device."
+-    IDS_DEV_DISABLED_SERVICE "ReactOS не може встановити драйвери для цього пристрою, оскільки не має доступу до диску чи мережного ресурсу, які містять файли установки."
++    IDS_DEV_FAILED_ADD "This device is not working properly because Windows cannot load the drivers required for this device."
++    IDS_DEV_DISABLED_SERVICE "Windows не може встановити драйвери для цього пристрою, оскільки не має доступу до диску чи мережного ресурсу, які містять файли установки."
+     IDS_DEV_TRANSLATION_FAILED "Цей пристрій не відповідає його драйверу."
+-    IDS_DEV_NO_SOFTCONFIG "ReactOS не може визначити налаштуванн для цього пристрою. Зверніться до документації пристрою, і використовуйте вкладку Ресурси для налаштування конфігурації."
++    IDS_DEV_NO_SOFTCONFIG "Windows не може визначити налаштуванн для цього пристрою. Зверніться до документації пристрою, і використовуйте вкладку Ресурси для налаштування конфігурації."
+     IDS_DEV_BIOS_TABLE "Мікропрограма вашого комп'ютера не містить досить інформації для коректних налаштування та використання цього пристрою.\nЩоб використовувати цей пристрій, зверніться до виробника комп'ютера для отримання оновлених мікропрограми чи BIOS."
+     IDS_DEV_IRQ_TRANSLATION_FAILED "Цей пристрій запитує переривання PCI, а він налаштований на переривання ISA (або навпаки).\nВикористайте програму налаштування комп'ютера для зміни параметрів переривань цього пристрою."
+-    IDS_DEV_FAILED_DRIVER_ENTRY "ReactOS не може ініціалізувати драйвер пристрою для даного обладнання."
+-    IDS_DEV_DRIVER_FAILED_PRIOR_UNLOAD "ReactOS не може завантажити драйвер цого пристрою, оскільки попередня версія драйвера пристрою все ще знаходиться в пам'яті."
+-    IDS_DEV_DRIVER_FAILED_LOAD "ReactOS не може завантажити драйвер для цого пристрою. Драйвер зіпсований або відсутній."
+-    IDS_DEV_DRIVER_SERVICE_KEY_INVALID "ReactOS не може отримати доступ до цього пристрою, оскільки дані сервісного ключа реєстру відсутні чи записані невірно."
+-    IDS_DEV_LEGACY_SERVICE_NO_DEVICES "ReactOS успішно завантажив драйвер цього пристрою але не може знайти сам пристрій."
+-    IDS_DEV_DUPLICATE_DEVICE "ReactOS не може завантажити драйвер для цого пристрою, оскільки в системі вже працює такий же пристрій."
+-    IDS_DEV_FAILED_POST_START "ReactOS зупинив цей пристрій, оскільки в його роботі виявилися проблеми."
++    IDS_DEV_FAILED_DRIVER_ENTRY "Windows не може ініціалізувати драйвер пристрою для даного обладнання."
++    IDS_DEV_DRIVER_FAILED_PRIOR_UNLOAD "Windows не може завантажити драйвер цого пристрою, оскільки попередня версія драйвера пристрою все ще знаходиться в пам'яті."
++    IDS_DEV_DRIVER_FAILED_LOAD "Windows не може завантажити драйвер для цого пристрою. Драйвер зіпсований або відсутній."
++    IDS_DEV_DRIVER_SERVICE_KEY_INVALID "Windows не може отримати доступ до цього пристрою, оскільки дані сервісного ключа реєстру відсутні чи записані невірно."
++    IDS_DEV_LEGACY_SERVICE_NO_DEVICES "Windows успішно завантажив драйвер цього пристрою але не може знайти сам пристрій."
++    IDS_DEV_DUPLICATE_DEVICE "Windows не може завантажити драйвер для цого пристрою, оскільки в системі вже працює такий же пристрій."
++    IDS_DEV_FAILED_POST_START "Windows зупинив цей пристрій, оскільки в його роботі виявилися проблеми."
+     IDS_DEV_HALTED "Додаток або служба відключили цей апаратний пристрій."
+     IDS_DEV_PHANTOM "В даний момент цей пристрій не під'єднаний до комп'ютера."
+-    IDS_DEV_SYSTEM_SHUTDOWN "ReactOS не може отримати доступ до цього пристрою, оскільки операційна система завершує свою роботу."
+-    IDS_DEV_HELD_FOR_EJECT "ReactOS не може використовувати цей пристрій, оскільки він був підготовлений для безпечнрго видалення, але ще не був видалений з комп'ютера"
+-    IDS_DEV_DRIVER_BLOCKED "Запуск програмного забезпечення для цього пристрою був заблокований, оскільки воно має відомі проблеми з ReactOS. Зверніться до постачальника за новим драйвером."
+-    IDS_DEV_REGISTRY_TOO_LARGE "ReactOS не може запустити нові пристрої, оскільки системний кущ занадто великий (перевищує допустимий розмір реєстру)."
+-    IDS_DEV_SETPROPERTIES_FAILED "ReactOS не зміг змінити параметри цього пристрою."
++    IDS_DEV_SYSTEM_SHUTDOWN "Windows не може отримати доступ до цього пристрою, оскільки операційна система завершує свою роботу."
++    IDS_DEV_HELD_FOR_EJECT "Windows не може використовувати цей пристрій, оскільки він був підготовлений для безпечнрго видалення, але ще не був видалений з комп'ютера"
++    IDS_DEV_DRIVER_BLOCKED "Запуск програмного забезпечення для цього пристрою був заблокований, оскільки воно має відомі проблеми з Windows. Зверніться до постачальника за новим драйвером."
++    IDS_DEV_REGISTRY_TOO_LARGE "Windows не може запустити нові пристрої, оскільки системний кущ занадто великий (перевищує допустимий розмір реєстру)."
++    IDS_DEV_SETPROPERTIES_FAILED "Windows не зміг змінити параметри цього пристрою."
+ END
+ 
+ STRINGTABLE
+@@ -266,95 +266,95 @@
+  This code relates to the device manager GUI
+  */
+ 
+-IDR_MAINMENU MENU
++IDM_MAINMENU MENU
+ BEGIN
+-    POPUP "&File"
++    POPUP "&Файл"
+     BEGIN
+-        MENUITEM "E&xit",                       IDM_EXIT
++        MENUITEM "&Вихід",                                    IDM_EXIT
+     END
+-    POPUP "Action"
++    POPUP "&Дія"
+     BEGIN
+-        MENUITEM "Scan for hardware changes",   IDM_SCAN_HARDWARE
+-        MENUITEM "Add hardware",                IDM_ADD_HARDWARE
++        MENUITEM "&Сканувати на наявність змін устаткування", IDM_SCAN_HARDWARE
++        MENUITEM "Додати &застаріле обладнання",              IDM_ADD_HARDWARE
+     END
+-    POPUP "View"
++    POPUP "&Вигляд"
+     BEGIN
+-        MENUITEM "Devices by type",             IDM_DEVBYTYPE
+-        MENUITEM "Devices by connection",       IDM_DEVBYCONN
+-        MENUITEM "Resources by type",           IDM_RESBYTYPE
+-        MENUITEM "Resources by connection",     IDM_RESBYCONN, GRAYED
++        MENUITEM "Пристрої за &типом",                        IDM_DEVBYTYPE
++        MENUITEM "Пристрої за &підключенням",                 IDM_DEVBYCONN
++        MENUITEM "&Ресурси за типом",                         IDM_RESBYTYPE
++        MENUITEM "Р&есурси за підключенням",                  IDM_RESBYCONN, GRAYED
+         MENUITEM SEPARATOR
+-        MENUITEM "Show hidden devices",         IDM_SHOWHIDDEN
++        MENUITEM "Показати при&ховані пристрої",              IDM_SHOWHIDDEN
+     END
+-    POPUP "Help"
++    POPUP "&Довідка"
+     BEGIN
+-        MENUITEM "About",                       IDM_ABOUT
++        MENUITEM "&Про диспетчер пристроїв",                  IDM_ABOUT
+     END
+ END
+ 
+ 
+ STRINGTABLE
+ BEGIN
+-  IDS_APPNAME               "ReactOS Device Manager"
++  IDS_APPNAME               "Диспетчер пристроїв"
+   IDS_APP_AUTHORS           "Copyright 2015 Ged Murphy"
+-  IDS_CONFIRM_DISABLE       "Disabling this device will cause it to stop functioning.\nDo you really want to disable it?"
+-  IDS_CONFIRM_UNINSTALL     "Warning: You are about to uninstall this device from your system.\nDo you want to continue?"
++  IDS_CONFIRM_DISABLE       "Якщо вимкнути цей пристрій, він перестане працювати.\nДійсно вимкнути його?"
++  IDS_CONFIRM_UNINSTALL     "Увага! Цей пристрій буде видалено із системи.\nПродовжити?"
+ END
+ 
+ STRINGTABLE
+ BEGIN
+-  IDS_MENU_UPDATE           "Update driver software..."
+-  IDS_MENU_ENABLE           "Enable"
+-  IDS_MENU_DISABLE          "Disable"
+-  IDS_MENU_UNINSTALL        "Uninstall"
+-  IDS_MENU_SCAN             "Scan for hardware changes"
+-  IDS_MENU_ADD              "Add hardware"
+-  IDS_MENU_PROPERTIES       "Properties"
++  IDS_MENU_UPDATE           "Оновити драйвер"
++  IDS_MENU_ENABLE           "Увімкнути пристрій"
++  IDS_MENU_DISABLE          "Вимкнути пристрій"
++  IDS_MENU_UNINSTALL        "Видалити пристрій"
++  IDS_MENU_SCAN             "Сканувати на наявність змін устаткування"
++  IDS_MENU_ADD              "Додати застаріле обладнання"
++  IDS_MENU_PROPERTIES       "Властивості"
+ END
+ 
+ STRINGTABLE
+ BEGIN
+-  IDS_TOOLTIP_PROPERTIES    "Properties"
+-  IDS_TOOLTIP_SCAN          "Scan for hardware changes"
+-  IDS_TOOLTIP_ENABLE        "Enable"
+-  IDS_TOOLTIP_DISABLE       "Disable"
+-  IDS_TOOLTIP_UPDATE        "Update Driver Software"
+-  IDS_TOOLTIP_UNINSTALL     "Uninstall"
++  IDS_TOOLTIP_PROPERTIES    "Властивості"
++  IDS_TOOLTIP_SCAN          "Сканувати на наявність змін устаткування"
++  IDS_TOOLTIP_ENABLE        "Увімкнути пристрій"
++  IDS_TOOLTIP_DISABLE       "Вимкнути пристрій"
++  IDS_TOOLTIP_UPDATE        "Оновити драйвер"
++  IDS_TOOLTIP_UNINSTALL     "Видалити пристрій"
+ END
+ 
+ STRINGTABLE
+ BEGIN
+-  IDS_TYPE_MEMORY           "Memory"
+-  IDS_TYPE_PORT             "Input/output (IO)"
+-  IDS_TYPE_DMA              "Direct Memory Access (DMA)"
+-  IDS_TYPE_IRQ              "Interrupt request (IRQ)"
++  IDS_TYPE_MEMORY           "Пам'ять"
++  IDS_TYPE_PORT             "Введення-виведення (IO)"
++  IDS_TYPE_DMA              "Прямий доступ до пам'яті (DMA)"
++  IDS_TYPE_IRQ              "Запит на переривання (IRQ)"
+ END
+ 
+ /* Hints */
+ STRINGTABLE
+ BEGIN
+   IDS_HINT_BLANK        " "
+-  IDS_HINT_PROPERTIES   " Open property dialog for the current selection."
+-  IDS_HINT_SCAN         " Scan for changed or new plug and play devices."
+-  IDS_HINT_ENABLE       " Enables the selected device."
+-  IDS_HINT_DISABLE      " Disables the selected device."
+-  IDS_HINT_UPDATE       " Launches the Update Driver Software wizard for the selected device."
+-  IDS_HINT_UNINSTALL    " Uninstalls the driver for the selected device."
+-  IDS_HINT_ADD          " Adds a legacy (non-Plug and Play) device to the computer."
+-  IDS_HINT_ABOUT        " About ReactOS Device Manager."
+-  IDS_HINT_EXIT         " Exits the program."
+-
+-  IDS_HINT_DEV_BY_TYPE  " Displays devices by hardware type."
+-  IDS_HINT_DEV_BY_CONN  " Displays devices by connection."
+-  IDS_HINT_RES_BY_TYPE  " Displays resources by type."
+-  IDS_HINT_RES_BY_CONN  " Displays resources by connection type."
+-  IDS_HINT_SHOW_HIDDEN  " Displays legacy devices and devices that are no longer installed."
+-
+-  IDS_HINT_SYS_RESTORE  " Restores this window to normal size."
+-  IDS_HINT_SYS_MOVE     " Moves this window."
+-  IDS_HINT_SYS_SIZE     " Resizes this window."
+-  IDS_HINT_SYS_MINIMIZE " Collapses this window to an icon."
+-  IDS_HINT_SYS_MAXIMIZE " Expands this window to fill this screen."
+-  IDS_HINT_SYS_CLOSE    " Closes this window."
++  IDS_HINT_PROPERTIES   " Відкриває властивості вибраного пристрою."
++  IDS_HINT_SCAN         " Шукає змінені або нові пристрої Plug and Play."
++  IDS_HINT_ENABLE       " Вмикає вибраний пристрій."
++  IDS_HINT_DISABLE      " Вимикає вибраний пристрій."
++  IDS_HINT_UPDATE       " Оновлює драйвер вибраного пристрою."
++  IDS_HINT_UNINSTALL    " Видаляє вибраний пристрій."
++  IDS_HINT_ADD          " Додає до комп'ютера застаріле обладнання (не Plug and Play)."
++  IDS_HINT_ABOUT        " Відомості про диспетчер пристроїв."
++  IDS_HINT_EXIT         " Закриває диспетчер пристроїв."
++
++  IDS_HINT_DEV_BY_TYPE  " Показує пристрої за типом устаткування."
++  IDS_HINT_DEV_BY_CONN  " Показує пристрої за підключенням."
++  IDS_HINT_RES_BY_TYPE  " Показує ресурси за типом."
++  IDS_HINT_RES_BY_CONN  " Показує ресурси за типом підключення."
++  IDS_HINT_SHOW_HIDDEN  " Показує застарілі пристрої та пристрої, які вже не встановлені."
++
++  IDS_HINT_SYS_RESTORE  " Відновлює звичайний розмір вікна."
++  IDS_HINT_SYS_MOVE     " Переміщує це вікно."
++  IDS_HINT_SYS_SIZE     " Змінює розмір цього вікна."
++  IDS_HINT_SYS_MINIMIZE " Згортає це вікно."
++  IDS_HINT_SYS_MAXIMIZE " Розгортає це вікно на весь екран."
++  IDS_HINT_SYS_CLOSE    " Закриває це вікно."
+ END
+ 

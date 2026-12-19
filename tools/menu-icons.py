@@ -40,7 +40,8 @@ B, A, W, K, D, E = range(6)   # roles
 CLEAR = -1
 
 # colours of the roles for the review sheet: light menu, dark menu
-LIGHT = {B: (0x42, 0x42, 0x42), A: (0x00, 0x78, 0xD4), W: (0xFF, 0xFF, 0xFF), K: (0xFF, 0xFF, 0xFF),
+# (the inside, W, is see-through in both: a picture looks the same over any background)
+LIGHT = {B: (0x42, 0x42, 0x42), A: (0x00, 0x78, 0xD4), W: None, K: (0xFF, 0xFF, 0xFF),
          D: (0x2B, 0x2B, 0x2B), E: (0x6E, 0x6E, 0x6E)}
 DARK = {B: (0xDE, 0xDE, 0xDE), A: (0x4C, 0xC2, 0xFF), W: None, K: (0xFF, 0xFF, 0xFF),
         D: (0x2B, 0x2B, 0x2B), E: (0x6E, 0x6E, 0x6E)}
@@ -631,6 +632,24 @@ def define():
      .s(Path().m(4.5, 7.0).l(4.5, 4.5).arc(8.0, 4.5, 3.5, 180, 360).l(11.5, 7.0), B)
      .sf(rrect(2.5, 7.0, 13.5, 15.0, 1.5), B)
      .f(circle(8.0, 11.0, 1.25), A))
+
+    # Device Manager: Enable device, a ring and the blue tick
+    (icon("enable", "e73e")
+     .s(circle(8.0, 8.0, 7.0), B)
+     .s(line((4.6, 8.2), (7.0, 10.6), (11.6, 5.6)), A))
+
+    # Disable device: the ring crossed out in blue
+    (icon("disable", "f140")
+     .s(circle(8.0, 8.0, 7.0), B)
+     .s(line((3.05, 12.95), (12.95, 3.05)), A))
+
+    # Update driver: a chip, its pins grey, the arrow up blue
+    ic = icon("update", "e950")
+    ic.sf(rrect(3.5, 3.5, 12.5, 12.5, 1.5), B)
+    for t in (6.0, 10.0):
+        ic.s(line((t, 0.5), (t, 3.5)), B).s(line((t, 12.5), (t, 15.5)), B)
+        ic.s(line((0.5, t), (3.5, t)), B).s(line((12.5, t), (15.5, t)), B)
+    ic.s(line((8.0, 10.25), (8.0, 5.75)), A).s(line((6.0, 7.75), (8.0, 5.75), (10.0, 7.75)), A)
 
 
 # ---------------------------------------------------------------- output

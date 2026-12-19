@@ -1,0 +1,217 @@
+/*
+ * The classes of devices: their icons (tools/make-class-icons.py, drawn from
+ * Win11-icon-theme, GPL-3.0) and names (ClassDesc of wine.inf's [ControlClass])
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ */
+
+#include "setupapi_private.h"
+
+#pragma code_page(65001)
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+/* @makedep: class100.ico */
+100 ICON class100.ico
+
+/* @makedep: class101.ico */
+101 ICON class101.ico
+
+/* @makedep: class102.ico */
+102 ICON class102.ico
+
+/* @makedep: class103.ico */
+103 ICON class103.ico
+
+/* @makedep: class104.ico */
+104 ICON class104.ico
+
+/* @makedep: class105.ico */
+105 ICON class105.ico
+
+/* @makedep: class106.ico */
+106 ICON class106.ico
+
+/* @makedep: class107.ico */
+107 ICON class107.ico
+
+/* @makedep: class108.ico */
+108 ICON class108.ico
+
+/* @makedep: class109.ico */
+109 ICON class109.ico
+
+/* @makedep: class110.ico */
+110 ICON class110.ico
+
+/* @makedep: class111.ico */
+111 ICON class111.ico
+
+/* @makedep: class112.ico */
+112 ICON class112.ico
+
+/* @makedep: class113.ico */
+113 ICON class113.ico
+
+/* @makedep: class114.ico */
+114 ICON class114.ico
+
+/* @makedep: class115.ico */
+115 ICON class115.ico
+
+/* @makedep: class116.ico */
+116 ICON class116.ico
+
+/* @makedep: class117.ico */
+117 ICON class117.ico
+
+/* @makedep: class118.ico */
+118 ICON class118.ico
+
+/* @makedep: class119.ico */
+119 ICON class119.ico
+
+/* @makedep: class120.ico */
+120 ICON class120.ico
+
+/* @makedep: class121.ico */
+121 ICON class121.ico
+
+/* @makedep: class122.ico */
+122 ICON class122.ico
+
+/* @makedep: class123.ico */
+123 ICON class123.ico
+
+/* @makedep: class124.ico */
+124 ICON class124.ico
+
+/* @makedep: class125.ico */
+125 ICON class125.ico
+
+/* @makedep: class126.ico */
+126 ICON class126.ico
+
+/* @makedep: class127.ico */
+127 ICON class127.ico
+
+/* @makedep: class128.ico */
+128 ICON class128.ico
+
+/* @makedep: class129.ico */
+129 ICON class129.ico
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    5000 "Other devices"
+    5001 "Computer"
+    5002 "Disk drives"
+    5003 "Display adapters"
+    5004 "DVD/CD-ROM drives"
+    5005 "IDE ATA/ATAPI controllers"
+    5006 "Storage controllers"
+    5007 "Keyboards"
+    5008 "Mice and other pointing devices"
+    5009 "Sound, video and game controllers"
+    5010 "Audio inputs and outputs"
+    5011 "Network adapters"
+    5012 "Ports (COM & LPT)"
+    5013 "Printers"
+    5014 "System devices"
+    5015 "Universal Serial Bus controllers"
+    5016 "Human Interface Devices"
+    5017 "Imaging devices"
+    5018 "Cameras"
+    5019 "Bluetooth"
+    5020 "Batteries"
+    5021 "Processors"
+    5022 "Software devices"
+    5023 "Security devices"
+    5024 "Firmware"
+    5025 "Portable Devices"
+    5026 "Modems"
+    5027 "Storage volumes"
+    5028 "Monitors"
+    5029 "Software components"
+    5030 "Print queues"
+}
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    5000 "Інші пристрої"
+    5001 "Комп'ютер"
+    5002 "Дискові пристрої"
+    5003 "Відеоадаптери"
+    5004 "Дисководи DVD/CD-ROM"
+    5005 "Контролери IDE ATA/ATAPI"
+    5006 "Контролери сховища"
+    5007 "Клавіатури"
+    5008 "Миші та інші вказівні пристрої"
+    5009 "Звукові, відео- та ігрові пристрої"
+    5010 "Аудіовходи та аудіовиходи"
+    5011 "Мережеві адаптери"
+    5012 "Порти (COM і LPT)"
+    5013 "Принтери"
+    5014 "Системні пристрої"
+    5015 "Контролери універсальної послідовної шини"
+    5016 "Пристрої HID (Human Interface Devices)"
+    5017 "Пристрої обробки зображень"
+    5018 "Камери"
+    5019 "Bluetooth"
+    5020 "Батареї"
+    5021 "Процесори"
+    5022 "Програмні пристрої"
+    5023 "Пристрої безпеки"
+    5024 "Мікропрограма"
+    5025 "Портативні пристрої"
+    5026 "Модеми"
+    5027 "Томи сховища"
+    5028 "Монітори"
+    5029 "Програмні компоненти"
+    5030 "Черги друку"
+}
+
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    5000 "Другие устройства"
+    5001 "Компьютер"
+    5002 "Дисковые устройства"
+    5003 "Видеоадаптеры"
+    5004 "DVD-дисководы и дисководы компакт-дисков"
+    5005 "IDE ATA/ATAPI контроллеры"
+    5006 "Контроллеры запоминающих устройств"
+    5007 "Клавиатуры"
+    5008 "Мыши и иные указывающие устройства"
+    5009 "Звуковые, игровые и видеоустройства"
+    5010 "Аудиовходы и аудиовыходы"
+    5011 "Сетевые адаптеры"
+    5012 "Порты (COM и LPT)"
+    5013 "Принтеры"
+    5014 "Системные устройства"
+    5015 "Контроллеры USB"
+    5016 "Устройства HID (Human Interface Devices)"
+    5017 "Устройства обработки изображений"
+    5018 "Камеры"
+    5019 "Bluetooth"
+    5020 "Батареи"
+    5021 "Процессоры"
+    5022 "Программные устройства"
+    5023 "Устройства безопасности"
+    5024 "Встроенное ПО"
+    5025 "Переносные устройства"
+    5026 "Модемы"
+    5027 "Тома запоминающих устройств"
+    5028 "Мониторы"
+    5029 "Программные компоненты"
+    5030 "Очереди печати"
+}
+

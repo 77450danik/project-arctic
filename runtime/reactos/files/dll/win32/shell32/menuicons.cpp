@@ -24,10 +24,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(shell);
 /* the roles of a picture's parts, as tools/menu-icons.py numbers them */
 enum { ROLE_LINES, ROLE_ACCENT, ROLE_INSIDE, ROLE_WHITE, ROLE_DARK, ROLE_GREY, ROLE_COUNT };
 
-/* light menu, dark menu; CLR_NONE: not painted */
+/* light menu, dark menu; CLR_NONE: not painted. The inside of a closed shape
+   (a circle, a sheet) is see-through in both, never white or black: a
+   picture looks the same over any background */
 static const COLORREF s_Colours[2][ROLE_COUNT] =
 {
-    { RGB(0x42, 0x42, 0x42), RGB(0x00, 0x78, 0xD4), RGB(0xFF, 0xFF, 0xFF),
+    { RGB(0x42, 0x42, 0x42), RGB(0x00, 0x78, 0xD4), CLR_NONE,
       RGB(0xFF, 0xFF, 0xFF), RGB(0x2B, 0x2B, 0x2B), RGB(0x6E, 0x6E, 0x6E) },
     { RGB(0xDE, 0xDE, 0xDE), RGB(0x4C, 0xC2, 0xFF), CLR_NONE,
       RGB(0xFF, 0xFF, 0xFF), RGB(0x2B, 0x2B, 0x2B), RGB(0x6E, 0x6E, 0x6E) },

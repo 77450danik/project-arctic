@@ -1,0 +1,775 @@
+From: Project Arctic
+Subject: setupapi, cfgmgr32: Device Manager's classes, icons and the state of devices.
+
+Device Manager (devmgr.dll) did not open: SetupDiGetClassImageList was a
+stub that failed, and its tree had no icons, no names in the user's
+language, no state of the devices and no children:
+
+- setupapi: SetupDiGetClassImageList(Ex), SetupDiGetClassImageIndex,
+  SetupDiDestroyClassImageList, SetupDiLoadClassIcon and SetupDiLoadDeviceIcon
+  as Windows has them: a class's icon is its key's IconPath or Icon ("-id",
+  a resource of setupapi.dll), Other devices' where it has none. The icons
+  are the classes' of Windows 11, drawn from Win11-icon-theme (GPL-3.0,
+  classes.rc, tools/make-class-icons.py).
+- wine.inf: the classes of Windows, each with its icon and ClassDesc, the
+  name in the user's language (setupapi.dll's strings); win32u, which makes
+  the keys of Display adapters and Monitors anew, writes theirs too.
+- cfgmgr32: DEVPKEY_DeviceClass_Name is ClassDesc where there is one.
+  A device is present when it was started in this session (the keys
+  ntoskrnl keeps in HKEY_DYN_DATA\Config Manager\Enum) or has an enabled
+  interface; CM_GETIDLIST_FILTER_PRESENT and DIGCF_PRESENT list only those,
+  and CM_Get_DevNode_Status says phantoms are no node, the others started or
+  with a problem (disabled; no driver, 28); the buses of the system itself
+  (ROOT\...) cannot be disabled. CM_Get_Child and CM_Get_Sibling
+  walk the devices by their parents; the root of the tree is always there.
+---
+diff -ruN a/dlls/cfgmgr32/cfgmgr32.c b/dlls/cfgmgr32/cfgmgr32.c
+--- a/dlls/cfgmgr32/cfgmgr32.c	2026-11-29 00:35:35.292281600 +0100
++++ b/dlls/cfgmgr32/cfgmgr32.c	2026-11-29 05:19:56.403008600 +0100
+@@ -285,6 +285,53 @@
+ 
+ static LSTATUS query_class_property( HKEY hkey, struct property *prop )
+ {
++    /* Windows names a class in the user's language: ClassDesc, an indirect
++     * string ("@%SystemRoot%\System32\setupapi.dll,-5003"), over its default */
++    if (!memcmp( &DEVPKEY_DeviceClass_Name, &prop->key, sizeof(prop->key) ) && !(prop->flags & PROP_FLAG_ANSI))
++    {
++        WCHAR desc[MAX_PATH + 16], path[MAX_PATH], name[256], *comma;
++        DWORD size = sizeof(desc) - sizeof(WCHAR);
++        HMODULE module;
++        int id;
++
++        /* a REG_SZ, as in Windows: "@file,-id" with the environment in the file */
++        name[0] = 0;
++        if (!RegQueryValueExW( hkey, L"ClassDesc", NULL, NULL, (BYTE *)desc, &size ) && desc[0] == '@')
++        {
++            desc[size / sizeof(WCHAR)] = 0;
++            ExpandEnvironmentStringsW( desc + 1, path, ARRAY_SIZE(path) );
++            if ((comma = wcsrchr( path, ',' )) && (id = -wcstol( comma + 1, NULL, 10 )) > 0)
++            {
++                *comma = 0;
++                if ((module = LoadLibraryExW( path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE )))
++                {
++                    /* the string table entry, as LoadStringW finds it, in the user's language */
++                    HRSRC res = FindResourceW( module, MAKEINTRESOURCEW( (id >> 4) + 1 ), MAKEINTRESOURCEW( 6 ) /* RT_STRING */ );
++                    const WCHAR *p = res ? LoadResource( module, res ) : NULL;
++
++                    for (UINT i = 0; p && i < (id & 15); i++) p += *p + 1;
++                    if (p && *p && *p < ARRAY_SIZE(name))
++                    {
++                        memcpy( name, p + 1, *p * sizeof(WCHAR) );
++                        name[*p] = 0;
++                    }
++                    FreeLibrary( module );
++                }
++            }
++        }
++        if (name[0])
++        {
++            ULONG size = (wcslen( name ) + 1) * sizeof(WCHAR);
++            LSTATUS err = *prop->size >= size && prop->buffer ? ERROR_SUCCESS : ERROR_MORE_DATA;
++
++            if (!err) memcpy( prop->buffer, name, size );
++            *prop->size = size;
++            if (prop->type) *prop->type = DEVPROP_TYPE_STRING;
++            if (prop->reg_type) *prop->reg_type = REG_SZ;
++            return err;
++        }
++    }
++
+     for (UINT i = 0; i < ARRAY_SIZE(class_properties); i++)
+     {
+         const struct property_desc *desc = class_properties + i;
+@@ -819,6 +866,48 @@
+     return wcsicmp( buffer, value ) ? ERROR_NO_MATCH : ERROR_SUCCESS;
+ }
+ 
++static LSTATUS interface_found( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
++{
++    *(BOOL *)context = TRUE;
++    return ERROR_NO_MORE_ITEMS;
++}
++
++/* What Windows calls a present device: one started in this session (the keys
++ * ntoskrnl keeps for them in HKEY_DYN_DATA\Config Manager\Enum, gone with it,
++ * HardWareKey their instance), or with an enabled interface (the display
++ * adapters and monitors win32u brings up itself). The others are the
++ * phantoms of devices seen once, hidden unless asked for. */
++static BOOL device_present( const WCHAR *instance )
++{
++    WCHAR name[16], id[MAX_DEVICE_ID_LEN];
++    struct device_interface iface;
++    BOOL found = FALSE;
++    HKEY root, class_key;
++    DWORD size;
++
++    if (!RegOpenKeyExW( HKEY_DYN_DATA, L"Config Manager\\Enum", 0, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, &root ))
++    {
++        for (UINT i = 0; !found && !RegEnumKeyW( root, i, name, ARRAY_SIZE(name) ); i++)
++        {
++            size = sizeof(id);
++            if (!RegGetValueW( root, name, L"HardWareKey", RRF_RT_REG_SZ, NULL, id, &size ) && !wcsicmp( id, instance ))
++                found = TRUE;
++        }
++        RegCloseKey( root );
++    }
++    if (found) return TRUE;
++
++    if ((root = cache_root_key( HKEY_LOCAL_MACHINE, device_classesW, NULL )) == (HKEY)-1) return FALSE;
++    for (UINT i = 0; !found && !RegEnumKeyW( root, i, iface.class, ARRAY_SIZE(iface.class) ); i++)
++    {
++        if (guid_from_string( iface.class, &iface.class_guid )) continue;
++        if (open_key( root, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key )) continue;
++        enum_class_device_interfaces( class_key, &iface, (WCHAR *)instance, FALSE, interface_found, &found );
++        RegCloseKey( class_key );
++    }
++    return found;
++}
++
+ static LSTATUS enum_device_instances( HKEY root, struct device *dev, const DEVPROPKEY *key, const WCHAR *value,
+                                       BOOL all, enum_objects_cb callback, void *context )
+ {
+@@ -834,7 +923,7 @@
+         {
+             WCHAR path[MAX_PATH];
+             len = swprintf( path, ARRAY_SIZE(path), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
+-            err = callback( hkey, dev, path, len + 1, context );
++            if (all || device_present( path )) err = callback( hkey, dev, path, len + 1, context );
+         }
+         RegCloseKey( hkey );
+     }
+@@ -1745,6 +1834,8 @@
+     EnterCriticalSection( &devnode_cs );
+ 
+     if ((*node = devnodes_lookup( &dev ))) err = ERROR_SUCCESS;
++    /* the root of the tree is always there, as in Windows, key or none */
++    else if (!wcsicmp( instance, L"HTREE\\ROOT\\0" )) err = devnodes_append( &dev, node );
+     else if (!(err = open_device_key( HKEY_LOCAL_MACHINE, &dev, KEY_ALL_ACCESS, TRUE, &hkey )))
+     {
+         err = devnodes_append( &dev, node );
+@@ -2074,11 +2165,67 @@
+ /***********************************************************************
+  *             CM_Get_Child_Ex  (cfgmgr32.@)
+  */
++/* the instance of a node, HTREE\ROOT\0 for the root */
++static void devnode_instance( const struct device *dev, WCHAR *instance, UINT len )
++{
++    if (!*dev->instance) swprintf( instance, len, L"%s\\%s", dev->enumerator, dev->device );
++    else swprintf( instance, len, L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
++}
++
++struct find_child_params
++{
++    const WCHAR *parent;    /* whose children */
++    const WCHAR *after;     /* the sibling to start after, NULL for the first */
++    BOOL         passed;    /* "after" was seen */
++    WCHAR        found[MAX_DEVICE_ID_LEN];
++};
++
++/* a present device whose parent is the one sought: the first, or the first
++ * after a sibling. A device with no parent hangs from the root, as the ones
++ * of the ROOT enumerator. */
++static LSTATUS find_child( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
++{
++    struct find_child_params *params = context;
++    const struct device *dev = object;
++    WCHAR parent[MAX_DEVICE_ID_LEN];
++    ULONG size = sizeof(parent);
++    struct property prop;
++    DEVPROPTYPE type;
++
++    if (init_property( &prop, &DEVPKEY_Device_Parent, &type, (BYTE *)parent, &size, FALSE )) return ERROR_SUCCESS;
++    if (query_device_property( hkey, dev, &prop )) wcscpy( parent, L"HTREE\\ROOT\\0" );
++    if (wcsicmp( parent, params->parent )) return ERROR_SUCCESS;
++    if (params->after && !params->passed)
++    {
++        if (!wcsicmp( path, params->after )) params->passed = TRUE;
++        return ERROR_SUCCESS;
++    }
++    lstrcpynW( params->found, path, ARRAY_SIZE(params->found) );
++    return ERROR_NO_MORE_ITEMS;
++}
++
++static CONFIGRET find_devnode( DEVINST *found, const WCHAR *parent, const WCHAR *after )
++{
++    struct find_child_params params = {.parent = parent, .after = after};
++
++    enum_devices( NULL, NULL, NULL, FALSE, find_child, &params );
++    if (!params.found[0]) return CR_NO_SUCH_DEVNODE;
++    return CM_Locate_DevNodeW( found, params.found, 0 );
++}
++
+ CONFIGRET WINAPI CM_Get_Child_Ex( DEVINST *child, DEVINST node, ULONG flags, HMACHINE machine )
+ {
+-    FIXME( "child %p, node %#lx, flags %#lx, machine %p stub!\n", child, node, flags, machine );
+-    if (child) *child = 0;
+-    return CR_NO_SUCH_DEVNODE;
++    WCHAR instance[MAX_DEVICE_ID_LEN];
++    struct device dev;
++
++    TRACE( "child %p, node %#lx, flags %#lx, machine %p\n", child, node, flags, machine );
++    if (machine) FIXME( "machine %p not implemented!\n", machine );
++
++    if (!child) return CR_INVALID_POINTER;
++    *child = 0;
++    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
++    devnode_instance( &dev, instance, ARRAY_SIZE(instance) );
++    return find_devnode( child, instance, NULL );
+ }
+ 
+ /***********************************************************************
+@@ -2110,10 +2257,64 @@
+ /***********************************************************************
+  *      CM_Get_DevNode_Status_Ex (cfgmgr32.@)
+  */
++#ifndef CONFIGFLAG_DISABLED
++#define CONFIGFLAG_DISABLED 0x00000001  /* regstr.h */
++#endif
++
++/* As Windows' PnP manager says it: a phantom is no node at all; a present
++ * device is started with its driver, or has a problem: disabled, or no driver
++ * installed for it (28). */
+ CONFIGRET WINAPI CM_Get_DevNode_Status_Ex( ULONG *status, ULONG *problem, DEVINST node, ULONG flags, HMACHINE machine )
+ {
+-    FIXME( "status %p, problem %p, node %#lx, flags %#lx, machine %p stub!\n", status, problem,
+-           node, flags, machine );
++    WCHAR instance[MAX_DEVICE_ID_LEN];
++    DWORD config = 0, size = sizeof(config);
++    BOOL driver = FALSE;
++    struct device dev;
++    HKEY hkey;
++
++    TRACE( "status %p, problem %p, node %#lx, flags %#lx, machine %p\n", status, problem, node, flags, machine );
++    if (machine) FIXME( "machine %p not implemented!\n", machine );
++
++    if (!status || !problem) return CR_INVALID_POINTER;
++    *status = *problem = 0;
++    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
++    devnode_instance( &dev, instance, ARRAY_SIZE(instance) );
++
++    if (!wcsicmp( instance, L"HTREE\\ROOT\\0" ))
++    {
++        *status = DN_STARTED | DN_DRIVER_LOADED | DN_NT_ENUMERATOR | DN_NT_DRIVER;
++        return CR_SUCCESS;
++    }
++    if (!device_present( instance )) return CR_NO_SUCH_DEVINST;
++
++    if (!open_device_key( HKEY_LOCAL_MACHINE, &dev, KEY_QUERY_VALUE, TRUE, &hkey ))
++    {
++        RegQueryValueExW( hkey, L"ConfigFlags", NULL, NULL, (BYTE *)&config, &size );
++        driver = !RegQueryValueExW( hkey, L"Service", NULL, NULL, NULL, NULL ) ||
++                 !RegQueryValueExW( hkey, L"Driver", NULL, NULL, NULL, NULL );
++        RegCloseKey( hkey );
++    }
++
++    *status = DN_NT_ENUMERATOR | DN_NT_DRIVER;
++    if (!wcsicmp( dev.enumerator, L"ROOT" )) *status |= DN_ROOT_ENUMERATED;
++    if (config & CONFIGFLAG_DISABLED)
++    {
++        *status |= DN_HAS_PROBLEM | DN_DISABLEABLE;
++        *problem = CM_PROB_DISABLED;
++    }
++    else if (!driver)
++    {
++        *status |= DN_HAS_PROBLEM;
++        *problem = CM_PROB_FAILED_INSTALL;
++    }
++    else
++    {
++        *status |= DN_STARTED | DN_DRIVER_LOADED;
++        /* the buses of the system itself (ROOT\...: HID, USB, Bluetooth)
++         * are not to be disabled, as Windows' ACPI and PCI buses are not:
++         * the devices under them would go with them */
++        if (!(*status & DN_ROOT_ENUMERATED)) *status |= DN_DISABLEABLE;
++    }
+     return CR_SUCCESS;
+ }
+ 
+@@ -2130,8 +2331,24 @@
+  */
+ CONFIGRET WINAPI CM_Get_Sibling_Ex( DEVINST *sibling, DEVINST node, ULONG flags, HMACHINE machine )
+ {
+-    FIXME( "sibling %p, node %#lx, flags %#lx, machine %p stub!\n", sibling, node, flags, machine );
+-    return CR_FAILURE;
++    WCHAR instance[MAX_DEVICE_ID_LEN], parent[MAX_DEVICE_ID_LEN];
++    ULONG size = sizeof(parent);
++    struct property prop;
++    struct device dev;
++    DEVPROPTYPE type;
++
++    TRACE( "sibling %p, node %#lx, flags %#lx, machine %p\n", sibling, node, flags, machine );
++    if (machine) FIXME( "machine %p not implemented!\n", machine );
++
++    if (!sibling) return CR_INVALID_POINTER;
++    *sibling = 0;
++    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
++    devnode_instance( &dev, instance, ARRAY_SIZE(instance) );
++    if (!wcsicmp( instance, L"HTREE\\ROOT\\0" )) return CR_NO_SUCH_DEVNODE;
++
++    init_property( &prop, &DEVPKEY_Device_Parent, &type, (BYTE *)parent, &size, FALSE );
++    if (get_device_property( HKEY_LOCAL_MACHINE, &dev, &prop )) wcscpy( parent, L"HTREE\\ROOT\\0" );
++    return find_devnode( sibling, parent, instance );
+ }
+ 
+ /***********************************************************************
+diff -ruN a/dlls/setupapi/Makefile.in b/dlls/setupapi/Makefile.in
+--- a/dlls/setupapi/Makefile.in	2026-11-29 00:35:35.292281600 +0100
++++ b/dlls/setupapi/Makefile.in	2026-11-29 00:37:35.560278600 +0100
+@@ -2,9 +2,10 @@
+ MODULE    = setupapi.dll
+ IMPORTLIB = setupapi
+ IMPORTS   = cfgmgr32 uuid advapi32 rpcrt4 kernelbase
+-DELAYIMPORTS = cabinet shell32 wintrust ole32 comdlg32 user32
++DELAYIMPORTS = cabinet shell32 wintrust ole32 comdlg32 user32 comctl32
+ 
+ SOURCES = \
++	classes.rc \
+ 	devinst.c \
+ 	dialog.c \
+ 	dirid.c \
+diff -ruN a/dlls/setupapi/setupapi.spec b/dlls/setupapi/setupapi.spec
+--- a/dlls/setupapi/setupapi.spec	2026-11-29 00:35:35.292281600 +0100
++++ b/dlls/setupapi/setupapi.spec	2026-11-29 00:35:55.209281100 +0100
+@@ -340,8 +340,8 @@
+ @ stdcall SetupDiGetClassDevsW(ptr wstr long long)
+ @ stdcall SetupDiGetClassImageIndex(ptr ptr ptr)
+ @ stdcall SetupDiGetClassImageList(ptr)
+-@ stub SetupDiGetClassImageListExA
+-@ stub SetupDiGetClassImageListExW
++@ stdcall SetupDiGetClassImageListExA(ptr str ptr)
++@ stdcall SetupDiGetClassImageListExW(ptr wstr ptr)
+ @ stub SetupDiGetClassInstallParamsA
+ @ stub SetupDiGetClassInstallParamsW
+ @ stdcall SetupDiGetClassRegistryPropertyW(ptr long ptr ptr long ptr wstr ptr)
+@@ -388,6 +388,7 @@
+ @ stdcall SetupDiInstallDeviceInterfaces(ptr ptr)
+ @ stdcall SetupDiInstallDriverFiles(ptr ptr)
+ @ stdcall SetupDiLoadClassIcon(ptr ptr ptr)
++@ stdcall SetupDiLoadDeviceIcon(ptr ptr long long long ptr)
+ @ stub SetupDiMoveDuplicateDevice
+ @ stdcall SetupDiOpenClassRegKey(ptr long)
+ @ stdcall SetupDiOpenClassRegKeyExA(ptr long long str ptr)
+diff -ruN a/dlls/setupapi/setupapi_private.h b/dlls/setupapi/setupapi_private.h
+--- a/dlls/setupapi/setupapi_private.h	2026-11-29 00:35:35.292281600 +0100
++++ b/dlls/setupapi/setupapi_private.h	2026-11-29 00:35:44.452281400 +0100
+@@ -40,6 +40,15 @@
+ #define IDS_COPYFROM    510
+ #define IDS_INFO        511
+ 
++/* the icons of the classes of devices (class<id>.ico, tools/make-class-icons.py):
++ * a class key's Icon "-<id>" names one; Other devices is the one of a class
++ * with none */
++#define IDI_CLASS_UNKNOWN 100
++#define IDI_CLASS_LAST    129
++
++/* the names of the classes, ClassDesc "@%SystemRoot%\System32\setupapi.dll,-<id>" */
++#define IDS_CLASS_FIRST   5000
++
+ #define REG_INSTALLEDFILES "System\\CurrentControlSet\\Control\\InstalledFiles"
+ #define REGPART_RENAME "\\Rename"
+ #define REG_VERSIONCONFLICT "Software\\Microsoft\\VersionConflictManager"
+diff -ruN a/dlls/setupapi/stubs.c b/dlls/setupapi/stubs.c
+--- a/dlls/setupapi/stubs.c	2026-11-29 00:35:35.292281600 +0100
++++ b/dlls/setupapi/stubs.c	2026-11-29 00:43:34.156269500 +0100
+@@ -19,6 +19,8 @@
+  */
+ 
+ #include <stdarg.h>
++#include <stddef.h>
++#include <stdlib.h>
+ 
+ #include "wine/debug.h"
+ #include "windef.h"
+@@ -29,9 +31,154 @@
+ #include "cfgmgr32.h"
+ #include "setupapi.h"
+ #include "winnls.h"
++#include "commctrl.h"
++#include "setupapi_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(setupapi);
+ 
++/* What SP_CLASSIMAGELIST_DATA.Reserved points to: the classes in the order
++ * of the image list, and where Other devices is in it */
++struct class_image_list
++{
++    DWORD count;
++    int   unknown;
++    GUID  classes[1];
++};
++
++/* The icon of a class, as Windows finds it: IconPath of its key ("file,-id"
++ * a resource, "file,n" the n-th icon), else Icon ("-id" a resource of
++ * setupapi.dll); Other devices' where it has neither or there is no class */
++static HICON load_class_icon( const GUID *class, int cx, int cy )
++{
++    WCHAR value[MAX_PATH + 16], path[MAX_PATH], *comma;
++    HKEY key = (HKEY)INVALID_HANDLE_VALUE;
++    HICON icon = NULL;
++    DWORD size, type;
++    int id;
++
++    static const GUID no_class;
++
++    if (class && !IsEqualGUID( class, &no_class ))
++        key = SetupDiOpenClassRegKeyExW( class, KEY_QUERY_VALUE, DIOCR_INSTALLER, NULL, NULL );
++    if (key != (HKEY)INVALID_HANDLE_VALUE)
++    {
++        size = sizeof(value) - sizeof(WCHAR);
++        if (!RegQueryValueExW( key, L"IconPath", NULL, &type, (BYTE *)value, &size ) &&
++            (type == REG_MULTI_SZ || type == REG_SZ || type == REG_EXPAND_SZ))
++        {
++            value[size / sizeof(WCHAR)] = 0;
++            ExpandEnvironmentStringsW( value, path, ARRAY_SIZE(path) );
++            if ((comma = wcsrchr( path, ',' )))
++            {
++                *comma = 0;
++                id = wcstol( comma + 1, NULL, 10 );
++                if (id < 0)
++                {
++                    HMODULE module = LoadLibraryExW( path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE );
++                    if (module)
++                    {
++                        icon = LoadImageW( module, MAKEINTRESOURCEW( -id ), IMAGE_ICON, cx, cy, 0 );
++                        FreeLibrary( module );
++                    }
++                }
++                else PrivateExtractIconsW( path, id, cx, cy, &icon, NULL, 1, 0 );
++            }
++        }
++        size = sizeof(value) - sizeof(WCHAR);
++        if (!icon && !RegQueryValueExW( key, L"Icon", NULL, &type, (BYTE *)value, &size ) && type == REG_SZ)
++        {
++            value[size / sizeof(WCHAR)] = 0;
++            if ((id = wcstol( value, NULL, 10 )) < 0)
++                icon = LoadImageW( SETUPAPI_hInstance, MAKEINTRESOURCEW( -id ), IMAGE_ICON, cx, cy, 0 );
++        }
++        RegCloseKey( key );
++    }
++    if (!icon) icon = LoadImageW( SETUPAPI_hInstance, MAKEINTRESOURCEW( IDI_CLASS_UNKNOWN ), IMAGE_ICON, cx, cy, 0 );
++    return icon;
++}
++
++/***********************************************************************
++ *      SetupDiGetClassImageListExW (SETUPAPI.@)
++ *
++ * The small icons of every class there is, and Other devices' last.
++ */
++BOOL WINAPI SetupDiGetClassImageListExW( SP_CLASSIMAGELIST_DATA *data, const WCHAR *machine, void *reserved )
++{
++    int cx = GetSystemMetrics( SM_CXSMICON ), cy = GetSystemMetrics( SM_CYSMICON );
++    struct class_image_list *list;
++    DWORD count = 0;
++    HICON icon;
++
++    TRACE( "data %p, machine %s, reserved %p\n", data, debugstr_w(machine), reserved );
++
++    if (!data || reserved)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (data->cbSize != sizeof(*data))
++    {
++        SetLastError( ERROR_INVALID_USER_BUFFER );
++        return FALSE;
++    }
++    if (machine && *machine) FIXME( "machine %s not supported\n", debugstr_w(machine) );
++
++    SetupDiBuildClassInfoListExW( 0, NULL, 0, &count, NULL, NULL );
++    if (!(list = calloc( 1, offsetof( struct class_image_list, classes[count + 1] ) )))
++    {
++        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++        return FALSE;
++    }
++    if (count && !SetupDiBuildClassInfoListExW( 0, list->classes, count, &count, NULL, NULL )) count = 0;
++    list->count = count;
++
++    if (!(data->ImageList = ImageList_Create( cx, cy, ILC_COLOR32 | ILC_MASK, count + 1, 4 )))
++    {
++        free( list );
++        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++        return FALSE;
++    }
++    for (DWORD i = 0; i <= count; i++)
++    {
++        /* the last: Other devices */
++        icon = load_class_icon( i < count ? &list->classes[i] : NULL, cx, cy );
++        if (i == count) list->unknown = ImageList_AddIcon( data->ImageList, icon );
++        else ImageList_AddIcon( data->ImageList, icon );
++        if (icon) DestroyIcon( icon );
++    }
++    data->Reserved = (ULONG_PTR)list;
++    return TRUE;
++}
++
++/***********************************************************************
++ *      SetupDiGetClassImageListExA (SETUPAPI.@)
++ */
++BOOL WINAPI SetupDiGetClassImageListExA( SP_CLASSIMAGELIST_DATA *data, const char *machine, void *reserved )
++{
++    WCHAR machineW[MAX_PATH];
++
++    if (machine) MultiByteToWideChar( CP_ACP, 0, machine, -1, machineW, ARRAY_SIZE(machineW) );
++    return SetupDiGetClassImageListExW( data, machine ? machineW : NULL, reserved );
++}
++
++/***********************************************************************
++ *      SetupDiLoadDeviceIcon (SETUPAPI.@)
++ *
++ * A device's icon at the size asked for: its class's.
++ */
++BOOL WINAPI SetupDiLoadDeviceIcon( HDEVINFO set, SP_DEVINFO_DATA *device, UINT cx, UINT cy, DWORD flags, HICON *icon )
++{
++    TRACE( "set %p, device %p, cx %u, cy %u, flags %#lx, icon %p\n", set, device, cx, cy, flags, icon );
++
++    if (!device || !icon || device->cbSize != sizeof(*device))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!(*icon = load_class_icon( &device->ClassGuid, cx, cy ))) return FALSE;
++    return TRUE;
++}
++
+ /***********************************************************************
+  *		SetupInitializeFileLogW(SETUPAPI.@)
+  */
+@@ -136,7 +283,17 @@
+  */
+ BOOL WINAPI SetupDiDestroyClassImageList(PSP_CLASSIMAGELIST_DATA ClassListImageData)
+ {
+-    FIXME("(%p) stub\n", ClassListImageData);
++    TRACE("(%p)\n", ClassListImageData);
++
++    if (!ClassListImageData || ClassListImageData->cbSize != sizeof(*ClassListImageData))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (ClassListImageData->ImageList) ImageList_Destroy(ClassListImageData->ImageList);
++    free((struct class_image_list *)ClassListImageData->Reserved);
++    ClassListImageData->ImageList = NULL;
++    ClassListImageData->Reserved = 0;
+     return TRUE;
+ }
+ 
+@@ -145,17 +302,31 @@
+  */
+ BOOL WINAPI SetupDiGetClassImageList(PSP_CLASSIMAGELIST_DATA ClassImageListData)
+ {
+-    FIXME("(%p) stub\n", ClassImageListData);
+-    return FALSE;
++    return SetupDiGetClassImageListExW(ClassImageListData, NULL, NULL);
+ }
+ 
+ /***********************************************************************
+- *      SetupDiGetClassImageList (SETUPAPI.@)
++ *      SetupDiGetClassImageIndex (SETUPAPI.@)
++ *
++ * Where a class's icon is in the list; Other devices' for one not in it.
+  */
+ BOOL WINAPI SetupDiGetClassImageIndex(PSP_CLASSIMAGELIST_DATA ClassImageListData, const GUID *class, PINT index)
+ {
+-    FIXME("%p %p %p\n", ClassImageListData, class, index);
+-    return FALSE;
++    struct class_image_list *list;
++
++    TRACE("%p %s %p\n", ClassImageListData, debugstr_guid(class), index);
++
++    if (!ClassImageListData || !index || ClassImageListData->cbSize != sizeof(*ClassImageListData) ||
++        !(list = (struct class_image_list *)ClassImageListData->Reserved))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    *index = list->unknown;
++    if (class)
++        for (DWORD i = 0; i < list->count; i++)
++            if (IsEqualGUID(class, &list->classes[i])) *index = i;
++    return TRUE;
+ }
+ 
+ /***********************************************************************
+@@ -242,10 +413,18 @@
+  */
+ BOOL WINAPI SetupDiLoadClassIcon(const GUID *ClassGuid, HICON *LargeIcon, PINT MiniIconIndex)
+ {
+-    FIXME(": stub %s, %p, %p\n", debugstr_guid(ClassGuid), LargeIcon, MiniIconIndex);
++    TRACE("%s, %p, %p\n", debugstr_guid(ClassGuid), LargeIcon, MiniIconIndex);
+ 
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    if (!ClassGuid)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (LargeIcon && !(*LargeIcon = load_class_icon(ClassGuid, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON))))
++        return FALSE;
++    /* the mini icons of SetupDiDrawMiniIcon are not drawn: the first */
++    if (MiniIconIndex) *MiniIconIndex = 0;
++    return TRUE;
+ }
+ 
+ /***********************************************************************
+diff -ruN a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+--- a/dlls/win32u/sysparams.c	2026-11-29 01:03:54.210238800 +0100
++++ b/dlls/win32u/sysparams.c	2026-11-29 01:03:59.693238600 +0100
+@@ -909,6 +909,9 @@
+     reg_empty_key( hkey, NULL, FALSE );
+     set_reg_ascii_value( hkey, "", "Monitors" );
+     set_reg_ascii_value( hkey, "Class", "Monitor" );
++    /* the name in the user's language and the icon, as wine.inf's [ControlClass] */
++    set_reg_ascii_value( hkey, "ClassDesc", "@%SystemRoot%\\System32\\setupapi.dll,-5028" );
++    set_reg_ascii_value( hkey, "Icon", "-128" );
+     NtClose( hkey );
+ 
+     /* delete sources */
+@@ -920,6 +923,8 @@
+     reg_empty_key( hkey, NULL, FALSE );
+     set_reg_ascii_value( hkey, "", "Display adapters" );
+     set_reg_ascii_value( hkey, "Class", "Display" );
++    set_reg_ascii_value( hkey, "ClassDesc", "@%SystemRoot%\\System32\\setupapi.dll,-5003" );
++    set_reg_ascii_value( hkey, "Icon", "-103" );
+     NtClose( hkey );
+     if ((hkey = reg_create_ascii_key( NULL, directx_keyA, 0, NULL )))
+     {
+diff -ruN a/loader/wine.inf.in b/loader/wine.inf.in
+--- a/loader/wine.inf.in	2026-11-29 00:35:35.294281600 +0100
++++ b/loader/wine.inf.in	2026-11-29 00:57:25.864248600 +0100
+@@ -311,20 +311,130 @@
+ HKLM,System\CurrentControlSet\Control\ContentIndex\Language\Neutral,"Locale",0x10003,0
+ 
+ [ControlClass]
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97e-e325-11ce-bfc1-08002be10318},,,"Other devices"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97e-e325-11ce-bfc1-08002be10318},"Class",,"Unknown"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97e-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5000"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97e-e325-11ce-bfc1-08002be10318},"Icon",,"-100"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e966-e325-11ce-bfc1-08002be10318},,,"Computer"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e966-e325-11ce-bfc1-08002be10318},"Class",,"Computer"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e966-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5001"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e966-e325-11ce-bfc1-08002be10318},"Icon",,"-101"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318},,,"Disk drives"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318},"Class",,"DiskDrive"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5002"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318},"Icon",,"-102"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318},,,"Display adapters"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318},"Class",,"Display"
+-HKLM,System\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318},,,"Monitors"
+-HKLM,System\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318},"Class",,"Monitor"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5003"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318},"Icon",,"-103"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e965-e325-11ce-bfc1-08002be10318},,,"DVD/CD-ROM drives"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e965-e325-11ce-bfc1-08002be10318},"Class",,"CDROM"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e965-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5004"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e965-e325-11ce-bfc1-08002be10318},"Icon",,"-104"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96a-e325-11ce-bfc1-08002be10318},,,"IDE ATA/ATAPI controllers"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96a-e325-11ce-bfc1-08002be10318},"Class",,"hdc"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96a-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5005"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96a-e325-11ce-bfc1-08002be10318},"Icon",,"-105"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97b-e325-11ce-bfc1-08002be10318},,,"Storage controllers"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97b-e325-11ce-bfc1-08002be10318},"Class",,"SCSIAdapter"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97b-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5006"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97b-e325-11ce-bfc1-08002be10318},"Icon",,"-106"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96b-e325-11ce-bfc1-08002be10318},,,"Keyboards"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96b-e325-11ce-bfc1-08002be10318},"Class",,"Keyboard"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96b-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5007"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96b-e325-11ce-bfc1-08002be10318},"Icon",,"-107"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96f-e325-11ce-bfc1-08002be10318},,,"Mice and other pointing devices"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96f-e325-11ce-bfc1-08002be10318},"Class",,"Mouse"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96f-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5008"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96f-e325-11ce-bfc1-08002be10318},"Icon",,"-108"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96c-e325-11ce-bfc1-08002be10318},,,"Sound, video and game controllers"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96c-e325-11ce-bfc1-08002be10318},"Class",,"MEDIA"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96c-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5009"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96c-e325-11ce-bfc1-08002be10318},"Icon",,"-109"
++HKLM,System\CurrentControlSet\Control\Class\{c166523c-fe0c-4a94-a586-f1a80cfbbf3e},,,"Audio inputs and outputs"
++HKLM,System\CurrentControlSet\Control\Class\{c166523c-fe0c-4a94-a586-f1a80cfbbf3e},"Class",,"AudioEndpoint"
++HKLM,System\CurrentControlSet\Control\Class\{c166523c-fe0c-4a94-a586-f1a80cfbbf3e},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5010"
++HKLM,System\CurrentControlSet\Control\Class\{c166523c-fe0c-4a94-a586-f1a80cfbbf3e},"Icon",,"-110"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318},,,"Network adapters"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318},"Class",,"Net"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5011"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318},"Icon",,"-111"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e978-e325-11ce-bfc1-08002be10318},,,"Ports (COM & LPT)"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e978-e325-11ce-bfc1-08002be10318},"Class",,"Ports"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e978-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5012"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e978-e325-11ce-bfc1-08002be10318},"Icon",,"-112"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e979-e325-11ce-bfc1-08002be10318},,,"Printers"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e979-e325-11ce-bfc1-08002be10318},"Class",,"Printer"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e979-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5013"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e979-e325-11ce-bfc1-08002be10318},"Icon",,"-113"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e97d-e325-11ce-bfc1-08002be10318},,,"System devices"
+ HKLM,System\CurrentControlSet\Control\Class\{4d36e97d-e325-11ce-bfc1-08002be10318},"Class",,"System"
+-HKLM,System\CurrentControlSet\Control\Class\{6bdd1fc6-810f-11d0-bec7-08002be2092f},,,"Imaging devices"
+-HKLM,System\CurrentControlSet\Control\Class\{6bdd1fc6-810f-11d0-bec7-08002be2092f},"Class",,"Image"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97d-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5014"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e97d-e325-11ce-bfc1-08002be10318},"Icon",,"-114"
++HKLM,System\CurrentControlSet\Control\Class\{36fc9e60-c465-11cf-8056-444553540000},,,"Universal Serial Bus controllers"
++HKLM,System\CurrentControlSet\Control\Class\{36fc9e60-c465-11cf-8056-444553540000},"Class",,"USB"
++HKLM,System\CurrentControlSet\Control\Class\{36fc9e60-c465-11cf-8056-444553540000},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5015"
++HKLM,System\CurrentControlSet\Control\Class\{36fc9e60-c465-11cf-8056-444553540000},"Icon",,"-115"
+ HKLM,System\CurrentControlSet\Control\Class\{745a17a0-74d3-11d0-b6fe-00a0c90f57da},,,"Human Interface Devices"
+ HKLM,System\CurrentControlSet\Control\Class\{745a17a0-74d3-11d0-b6fe-00a0c90f57da},"Class",,"HIDClass"
++HKLM,System\CurrentControlSet\Control\Class\{745a17a0-74d3-11d0-b6fe-00a0c90f57da},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5016"
++HKLM,System\CurrentControlSet\Control\Class\{745a17a0-74d3-11d0-b6fe-00a0c90f57da},"Icon",,"-116"
++HKLM,System\CurrentControlSet\Control\Class\{6bdd1fc6-810f-11d0-bec7-08002be2092f},,,"Imaging devices"
++HKLM,System\CurrentControlSet\Control\Class\{6bdd1fc6-810f-11d0-bec7-08002be2092f},"Class",,"Image"
++HKLM,System\CurrentControlSet\Control\Class\{6bdd1fc6-810f-11d0-bec7-08002be2092f},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5017"
++HKLM,System\CurrentControlSet\Control\Class\{6bdd1fc6-810f-11d0-bec7-08002be2092f},"Icon",,"-117"
++HKLM,System\CurrentControlSet\Control\Class\{ca3e7ab9-b4c3-4ae6-8251-579ef933890f},,,"Cameras"
++HKLM,System\CurrentControlSet\Control\Class\{ca3e7ab9-b4c3-4ae6-8251-579ef933890f},"Class",,"Camera"
++HKLM,System\CurrentControlSet\Control\Class\{ca3e7ab9-b4c3-4ae6-8251-579ef933890f},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5018"
++HKLM,System\CurrentControlSet\Control\Class\{ca3e7ab9-b4c3-4ae6-8251-579ef933890f},"Icon",,"-118"
++HKLM,System\CurrentControlSet\Control\Class\{e0cbf06c-cd8b-4647-bb8a-263b43f0f974},,,"Bluetooth"
++HKLM,System\CurrentControlSet\Control\Class\{e0cbf06c-cd8b-4647-bb8a-263b43f0f974},"Class",,"Bluetooth"
++HKLM,System\CurrentControlSet\Control\Class\{e0cbf06c-cd8b-4647-bb8a-263b43f0f974},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5019"
++HKLM,System\CurrentControlSet\Control\Class\{e0cbf06c-cd8b-4647-bb8a-263b43f0f974},"Icon",,"-119"
++HKLM,System\CurrentControlSet\Control\Class\{72631e54-78a4-11d0-bcf7-00aa00b7b32a},,,"Batteries"
++HKLM,System\CurrentControlSet\Control\Class\{72631e54-78a4-11d0-bcf7-00aa00b7b32a},"Class",,"Battery"
++HKLM,System\CurrentControlSet\Control\Class\{72631e54-78a4-11d0-bcf7-00aa00b7b32a},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5020"
++HKLM,System\CurrentControlSet\Control\Class\{72631e54-78a4-11d0-bcf7-00aa00b7b32a},"Icon",,"-120"
++HKLM,System\CurrentControlSet\Control\Class\{50127dc3-0f36-415e-a6cc-4cb3be910b65},,,"Processors"
++HKLM,System\CurrentControlSet\Control\Class\{50127dc3-0f36-415e-a6cc-4cb3be910b65},"Class",,"Processor"
++HKLM,System\CurrentControlSet\Control\Class\{50127dc3-0f36-415e-a6cc-4cb3be910b65},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5021"
++HKLM,System\CurrentControlSet\Control\Class\{50127dc3-0f36-415e-a6cc-4cb3be910b65},"Icon",,"-121"
++HKLM,System\CurrentControlSet\Control\Class\{62f9c741-b25a-46ce-b54c-9bccce08b6f2},,,"Software devices"
++HKLM,System\CurrentControlSet\Control\Class\{62f9c741-b25a-46ce-b54c-9bccce08b6f2},"Class",,"SoftwareDevice"
++HKLM,System\CurrentControlSet\Control\Class\{62f9c741-b25a-46ce-b54c-9bccce08b6f2},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5022"
++HKLM,System\CurrentControlSet\Control\Class\{62f9c741-b25a-46ce-b54c-9bccce08b6f2},"Icon",,"-122"
++HKLM,System\CurrentControlSet\Control\Class\{d94ee5d8-d189-4994-83d2-f68d7d41b0e6},,,"Security devices"
++HKLM,System\CurrentControlSet\Control\Class\{d94ee5d8-d189-4994-83d2-f68d7d41b0e6},"Class",,"SecurityDevices"
++HKLM,System\CurrentControlSet\Control\Class\{d94ee5d8-d189-4994-83d2-f68d7d41b0e6},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5023"
++HKLM,System\CurrentControlSet\Control\Class\{d94ee5d8-d189-4994-83d2-f68d7d41b0e6},"Icon",,"-123"
++HKLM,System\CurrentControlSet\Control\Class\{f2e7dd72-6468-4e36-b6f1-6488f42c1b52},,,"Firmware"
++HKLM,System\CurrentControlSet\Control\Class\{f2e7dd72-6468-4e36-b6f1-6488f42c1b52},"Class",,"Firmware"
++HKLM,System\CurrentControlSet\Control\Class\{f2e7dd72-6468-4e36-b6f1-6488f42c1b52},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5024"
++HKLM,System\CurrentControlSet\Control\Class\{f2e7dd72-6468-4e36-b6f1-6488f42c1b52},"Icon",,"-124"
++HKLM,System\CurrentControlSet\Control\Class\{eec5ad98-8080-425f-922a-dabf3de3f69a},,,"Portable Devices"
++HKLM,System\CurrentControlSet\Control\Class\{eec5ad98-8080-425f-922a-dabf3de3f69a},"Class",,"WPD"
++HKLM,System\CurrentControlSet\Control\Class\{eec5ad98-8080-425f-922a-dabf3de3f69a},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5025"
++HKLM,System\CurrentControlSet\Control\Class\{eec5ad98-8080-425f-922a-dabf3de3f69a},"Icon",,"-125"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96d-e325-11ce-bfc1-08002be10318},,,"Modems"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96d-e325-11ce-bfc1-08002be10318},"Class",,"Modem"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96d-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5026"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96d-e325-11ce-bfc1-08002be10318},"Icon",,"-126"
++HKLM,System\CurrentControlSet\Control\Class\{71a27cdd-812a-11d0-bec7-08002be2092f},,,"Storage volumes"
++HKLM,System\CurrentControlSet\Control\Class\{71a27cdd-812a-11d0-bec7-08002be2092f},"Class",,"Volume"
++HKLM,System\CurrentControlSet\Control\Class\{71a27cdd-812a-11d0-bec7-08002be2092f},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5027"
++HKLM,System\CurrentControlSet\Control\Class\{71a27cdd-812a-11d0-bec7-08002be2092f},"Icon",,"-127"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318},,,"Monitors"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318},"Class",,"Monitor"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5028"
++HKLM,System\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318},"Icon",,"-128"
++HKLM,System\CurrentControlSet\Control\Class\{5c4c3332-344d-483c-8739-259e934c9cc8},,,"Software components"
++HKLM,System\CurrentControlSet\Control\Class\{5c4c3332-344d-483c-8739-259e934c9cc8},"Class",,"SoftwareComponent"
++HKLM,System\CurrentControlSet\Control\Class\{5c4c3332-344d-483c-8739-259e934c9cc8},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5029"
++HKLM,System\CurrentControlSet\Control\Class\{5c4c3332-344d-483c-8739-259e934c9cc8},"Icon",,"-129"
++HKLM,System\CurrentControlSet\Control\Class\{1ed2bbf9-11f0-4084-b21f-ad83a8e6dcdc},,,"Print queues"
++HKLM,System\CurrentControlSet\Control\Class\{1ed2bbf9-11f0-4084-b21f-ad83a8e6dcdc},"Class",,"PrintQueue"
++HKLM,System\CurrentControlSet\Control\Class\{1ed2bbf9-11f0-4084-b21f-ad83a8e6dcdc},"ClassDesc",,"@%%SystemRoot%%\System32\setupapi.dll,-5030"
++HKLM,System\CurrentControlSet\Control\Class\{1ed2bbf9-11f0-4084-b21f-ad83a8e6dcdc},"Icon",,"-113"
+ 
+ [CurrentVersion]
+ HKCU,%CurrentVersion%\Explorer\Advanced,,16

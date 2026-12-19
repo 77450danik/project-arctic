@@ -1,0 +1,43 @@
+/*
+ * Device Manager resources
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ */
+
+#pragma code_page(65001)
+
+#include "windef.h"
+#include "winbase.h"
+#include "winuser.h"
+#include "resource.h"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+/* the Win11 icon theme's (GPL-3.0) */
+/* @makedep: devmgmt.ico */
+IDI_DEVMGMT ICON devmgmt.ico
+
+/* tools/devmgmt-icons.py */
+/* @makedep: icons.bin */
+IDR_ICONS RCDATA icons.bin
+
+/* @makedep: devmgmt.manifest */
+1 RT_MANIFEST devmgmt.manifest
+
+/* the Control Panel's item (runtime/registry/devmgmt.reg) */
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+STRINGTABLE
+{
+    IDS_NAME    "Device Manager"
+    IDS_INFOTIP "View and update your hardware settings and driver software."
+}
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+STRINGTABLE
+{
+    IDS_NAME    "Диспетчер пристроїв"
+    IDS_INFOTIP "Перегляд і оновлення параметрів обладнання та драйверів."
+}

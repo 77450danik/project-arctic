@@ -1,0 +1,177 @@
+From: Project Arctic
+Subject: setupapi, ntoskrnl: devices enabled and disabled as Windows does.
+
+No program could enable, disable or uninstall a device through the class
+installer, as Device Manager and every driver tool do: SetupDiSetClassInstallParams
+was a stub that failed, and DIF_PROPERTYCHANGE was left undone.
+
+- setupapi: SetupDiSetClassInstallParams keeps the parameters of the next
+  call for the device (DI_CLASSINSTALLPARAMS); DIF_PROPERTYCHANGE's default
+  enables or disables it by CONFIGFLAG_DISABLED of its ConfigFlags, as Windows
+  keeps it, and says the change needs a restart (DI_NEEDRESTART). DIF_REMOVE
+  with the parameters of a removal works so too.
+- ntoskrnl: a disabled device is there but not started, its driver not
+  loaded, as Windows' PnP manager leaves it.
+---
+diff -ruN a/dlls/ntoskrnl.exe/pnp.c b/dlls/ntoskrnl.exe/pnp.c
+--- a/dlls/ntoskrnl.exe/pnp.c	2026-11-29 05:12:42.136019500 +0100
++++ b/dlls/ntoskrnl.exe/pnp.c	2026-11-29 05:13:25.736018400 +0100
+@@ -398,6 +398,21 @@
+             ERR( "Failed to set install date, error %#lx.\n", GetLastError() );
+     }
+ 
++    /* Arctic: a device disabled in the Device Manager (CONFIGFLAG_DISABLED,
++     * regstr.h) is there but not started, its driver not loaded, as
++     * Windows' PnP manager leaves it */
++    {
++        DWORD config_flags = 0;
++
++        if (SetupDiGetDeviceRegistryPropertyW( set, sp_device, SPDRP_CONFIGFLAGS, NULL, (BYTE *)&config_flags,
++                                               sizeof(config_flags), NULL ) && (config_flags & 0x00000001))
++        {
++            TRACE( "Device %p is disabled, not started.\n", device );
++            create_dyn_data_key( device );
++            return;
++        }
++    }
++
+     load_function_driver( device, set, sp_device );
+     if (device->DriverObject)
+         send_pnp_irp( device, IRP_MN_START_DEVICE );
+diff -ruN a/dlls/setupapi/devinst.c b/dlls/setupapi/devinst.c
+--- a/dlls/setupapi/devinst.c	2026-11-29 05:12:42.133019500 +0100
++++ b/dlls/setupapi/devinst.c	2026-11-29 05:13:19.373018600 +0100
+@@ -106,6 +106,8 @@
+     struct driver        *drivers;
+     unsigned int          driver_count;
+     struct driver        *selected_driver;
++    SP_CLASSINSTALL_HEADER *class_params;   /* SetupDiSetClassInstallParams' */
++    DWORD                 class_params_size;
+ };
+ 
+ struct device_iface
+@@ -748,6 +750,7 @@
+     RegCloseKey(device->key);
+     free(device->instanceId);
+     free(device->drivers);
++    free(device->class_params);
+ 
+     LIST_FOR_EACH_ENTRY_SAFE(iface, next, &device->interfaces,
+             struct device_iface, entry)
+@@ -3672,9 +3675,9 @@
+        PSP_CLASSINSTALL_HEADER ClassInstallParams,
+        DWORD ClassInstallParamsSize)
+ {
+-    FIXME("%p %p %x %lu\n",DeviceInfoSet, DeviceInfoData,
+-          ClassInstallParams->InstallFunction, ClassInstallParamsSize);
+-    return FALSE;
++    /* Arctic: the parameters of a property change or a removal are the same
++     * in both forms (no strings in them) */
++    return SetupDiSetClassInstallParamsW(DeviceInfoSet, DeviceInfoData, ClassInstallParams, ClassInstallParamsSize);
+ }
+ 
+ /***********************************************************************
+@@ -3686,9 +3689,88 @@
+        PSP_CLASSINSTALL_HEADER ClassInstallParams,
+        DWORD ClassInstallParamsSize)
+ {
+-    FIXME("%p %p %x %lu\n",DeviceInfoSet, DeviceInfoData,
+-          ClassInstallParams->InstallFunction, ClassInstallParamsSize);
+-    return FALSE;
++    struct device *device;
++    SP_CLASSINSTALL_HEADER *copy = NULL;
++
++    TRACE("%p %p %p %lu\n", DeviceInfoSet, DeviceInfoData, ClassInstallParams, ClassInstallParamsSize);
++
++    /* Arctic: the parameters of the next call of the class installer for the
++     * device (a property change, a removal), kept as Windows keeps them;
++     * none clears them */
++    if (!DeviceInfoData)
++    {
++        FIXME("parameters for a whole set not implemented\n");
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!(device = get_device(DeviceInfoSet, DeviceInfoData)))
++        return FALSE;
++    if (ClassInstallParams)
++    {
++        if (ClassInstallParams->cbSize != sizeof(SP_CLASSINSTALL_HEADER) ||
++            ClassInstallParamsSize < sizeof(SP_CLASSINSTALL_HEADER))
++        {
++            SetLastError(ERROR_INVALID_USER_BUFFER);
++            return FALSE;
++        }
++        if (!(copy = malloc(ClassInstallParamsSize)))
++        {
++            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
++            return FALSE;
++        }
++        memcpy(copy, ClassInstallParams, ClassInstallParamsSize);
++    }
++    free(device->class_params);
++    device->class_params = copy;
++    device->class_params_size = copy ? ClassInstallParamsSize : 0;
++    if (copy) device->params.Flags |= DI_CLASSINSTALLPARAMS;
++    else device->params.Flags &= ~DI_CLASSINSTALLPARAMS;
++    return TRUE;
++}
++
++#ifndef CONFIGFLAG_DISABLED
++#define CONFIGFLAG_DISABLED 0x00000001  /* regstr.h */
++#endif
++
++/* Arctic: the default of DIF_PROPERTYCHANGE: a device enabled or disabled
++ * (CONFIGFLAG_DISABLED of its ConfigFlags, as Windows keeps it). The PnP
++ * manager starts it or leaves it stopped when it next enumerates it: the
++ * caller is told the change needs a restart, as Windows tells it of a device
++ * it cannot stop now. */
++static BOOL change_device_state(struct device *device)
++{
++    const SP_PROPCHANGE_PARAMS *change = (const SP_PROPCHANGE_PARAMS *)device->class_params;
++    DWORD flags = 0, size = sizeof(flags), new_flags;
++
++    if (!change || device->class_params_size < sizeof(*change) ||
++        change->ClassInstallHeader.InstallFunction != DIF_PROPERTYCHANGE)
++    {
++        SetLastError(ERROR_NO_CLASSINSTALL_PARAMS);
++        return FALSE;
++    }
++    RegQueryValueExW(device->key, L"ConfigFlags", NULL, NULL, (BYTE *)&flags, &size);
++    switch (change->StateChange)
++    {
++    case DICS_ENABLE:  new_flags = flags & ~CONFIGFLAG_DISABLED; break;
++    case DICS_DISABLE: new_flags = flags | CONFIGFLAG_DISABLED; break;
++    case DICS_PROPCHANGE:
++    case DICS_START:
++    case DICS_STOP:    new_flags = flags; break;
++    default:
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (new_flags != flags)
++    {
++        LSTATUS err = RegSetValueExW(device->key, L"ConfigFlags", 0, REG_DWORD, (BYTE *)&new_flags, sizeof(new_flags));
++        if (err)
++        {
++            SetLastError(err);
++            return FALSE;
++        }
++    }
++    device->params.Flags |= DI_NEEDRESTART;
++    return TRUE;
+ }
+ 
+ static BOOL call_coinstallers(WCHAR *list, DI_FUNCTION function, HDEVINFO devinfo, SP_DEVINFO_DATA *device_data)
+@@ -3842,8 +3924,10 @@
+             return SetupDiInstallDeviceInterfaces(devinfo, device_data);
+         case DIF_INSTALLDEVICE:
+             return SetupDiInstallDevice(devinfo, device_data);
+-        case DIF_FINISHINSTALL_ACTION:
+         case DIF_PROPERTYCHANGE:
++            if (!(device = get_device(devinfo, device_data))) return FALSE;
++            return change_device_state(device);
++        case DIF_FINISHINSTALL_ACTION:
+         case DIF_SELECTDEVICE:
+         case DIF_UNREMOVE:
+             FIXME("Unhandled function %#x.\n", function);
