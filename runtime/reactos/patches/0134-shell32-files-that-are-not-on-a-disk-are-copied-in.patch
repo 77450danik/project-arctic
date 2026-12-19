@@ -1,0 +1,319 @@
+shell32: files that are not on a disk are copied in (FileGroupDescriptorW, FileContents)
+
+As in Windows, a folder takes files a data object gives as their names
+(FileGroupDescriptorW) and a stream of each (FileContents), when it gives no
+CF_HDROP: a phone's files (wpdshext.dll), a mail's attachments. Pasted or
+dropped, they are copied on a thread of their own with the progress window
+of Windows (IProgressDialog, Cancel), folders made as named, an existing file
+replaced only when the user says so, the time of the last change kept.
+---
+--- a/dll/win32/shell32/droptargets/CFSDropTarget.h
++++ b/dll/win32/shell32/droptargets/CFSDropTarget.h
+@@ -33,6 +33,8 @@
+ {
+     private:
+         UINT m_cfShellIDList;    /* clipboardformat for IDropTarget */
++        UINT m_cfFileDescriptor; /* Arctic: virtual files (a phone's, an attachment's) */
++        UINT m_cfFileContents;
+         BOOL m_fAcceptFmt;       /* flag for pending Drop */
+         LPWSTR m_sPathTarget;
+         HWND m_hwndSite;
+@@ -48,6 +50,8 @@
+         static DWORD WINAPI _DoDropThreadProc(LPVOID lpParameter);
+         HRESULT _GetEffectFromMenu(IDataObject *pDataObject, POINTL pt, DWORD *pdwEffect, DWORD dwAvailableEffects);
+         HRESULT _RepositionItems(IShellFolderView *psfv, IDataObject *pDataObject, POINTL pt);
++        BOOL _IsVirtualDrop(IDataObject *pDataObject);
++        HRESULT _CopyVirtualFiles(IDataObject *pDataObject);
+ 
+     public:
+         CFSDropTarget();
+--- a/dll/win32/shell32/droptargets/CFSDropTarget.cpp
++++ b/dll/win32/shell32/droptargets/CFSDropTarget.cpp
+@@ -156,6 +156,8 @@
+ 
+ CFSDropTarget::CFSDropTarget():
+     m_cfShellIDList(0),
++    m_cfFileDescriptor(0),
++    m_cfFileContents(0),
+     m_fAcceptFmt(FALSE),
+     m_sPathTarget(NULL),
+     m_hwndSite(NULL),
+@@ -172,10 +174,214 @@
+     m_cfShellIDList = RegisterClipboardFormatW(CFSTR_SHELLIDLIST);
+     if (!m_cfShellIDList)
+         return E_FAIL;
++    m_cfFileDescriptor = RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW);
++    m_cfFileContents = RegisterClipboardFormatW(CFSTR_FILECONTENTS);
+ 
+     return SHStrDupW(PathTarget, &m_sPathTarget);
+ }
+ 
++/* Arctic: files that are not on a disk (a phone's, a mail's attachments)
++ * come as FileGroupDescriptorW and FileContents, as in Windows: their names
++ * and a stream of each. A data object with files of a disk has CF_HDROP. */
++BOOL CFSDropTarget::_IsVirtualDrop(IDataObject *pDataObject)
++{
++    FORMATETC fmt;
++
++    InitFormatEtc(fmt, CF_HDROP, TYMED_HGLOBAL);
++    if (SUCCEEDED(pDataObject->QueryGetData(&fmt)))
++        return FALSE;
++    InitFormatEtc(fmt, m_cfFileDescriptor, TYMED_HGLOBAL);
++    if (FAILED(pDataObject->QueryGetData(&fmt)))
++        return FALSE;
++    InitFormatEtc(fmt, m_cfFileContents, TYMED_ISTREAM);
++    fmt.lindex = 0;
++    return SUCCEEDED(pDataObject->QueryGetData(&fmt));
++}
++
++/* a name of the descriptor as a path under the target: relative, no ".." */
++static BOOL VirtualTargetPath(LPCWSTR pszTarget, LPCWSTR pszName, LPWSTR pszOut, UINT cchOut)
++{
++    if (!pszName[0] || pszName[0] == L'\\' || pszName[0] == L'/' || (pszName[0] && pszName[1] == L':'))
++        return FALSE;
++    for (LPCWSTR p = pszName; *p; )
++    {
++        LPCWSTR end = p;
++        while (*end && *end != L'\\' && *end != L'/')
++            end++;
++        if (end - p == 2 && p[0] == L'.' && p[1] == L'.')
++            return FALSE;
++        p = *end ? end + 1 : end;
++    }
++    if (FAILED(StringCchCopyW(pszOut, cchOut, pszTarget)))
++        return FALSE;
++    return PathAppendW(pszOut, pszName);
++}
++
++HRESULT CFSDropTarget::_CopyVirtualFiles(IDataObject *pDataObject)
++{
++    FORMATETC fmt;
++    STGMEDIUM medium;
++    HRESULT hr;
++
++    InitFormatEtc(fmt, m_cfFileDescriptor, TYMED_HGLOBAL);
++    if (FAILED(hr = pDataObject->GetData(&fmt, &medium)))
++        return hr;
++    FILEGROUPDESCRIPTORW *group = (FILEGROUPDESCRIPTORW *)GlobalLock(medium.hGlobal);
++    if (!group)
++    {
++        ReleaseStgMedium(&medium);
++        return E_FAIL;
++    }
++
++    ULONGLONG total = 0, done = 0;
++    for (UINT i = 0; i < group->cItems; i++)
++        if (!(group->fgd[i].dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (group->fgd[i].dwFlags & FD_FILESIZE))
++            total += ((ULONGLONG)group->fgd[i].nFileSizeHigh << 32) | group->fgd[i].nFileSizeLow;
++
++    /* the progress of Windows' copies: a window of its own, with Cancel */
++    CComPtr<IProgressDialog> progress;
++    WCHAR title[128] = L"";
++    LoadStringW(shell32_hInstance, IDS_FILEOOP_COPYING, title, _countof(title));
++    if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IProgressDialog, &progress))))
++    {
++        progress->SetTitle(title);
++        progress->StartProgressDialog(m_hwndSite, NULL, PROGDLG_AUTOTIME, NULL);
++    }
++
++    BYTE *buffer = (BYTE *)HeapAlloc(GetProcessHeap(), 0, 1024 * 1024);
++    BOOL cancelled = FALSE, replaceAll = FALSE;
++    hr = buffer ? S_OK : E_OUTOFMEMORY;
++    for (UINT i = 0; buffer && i < group->cItems && !cancelled; i++)
++    {
++        const FILEDESCRIPTORW *fd = &group->fgd[i];
++        WCHAR path[MAX_PATH];
++
++        if (!VirtualTargetPath(m_sPathTarget, fd->cFileName, path, _countof(path)))
++            continue;
++        if (progress)
++        {
++            progress->SetLine(1, PathFindFileNameW(fd->cFileName), TRUE, NULL);
++            progress->SetLine(2, m_sPathTarget, TRUE, NULL);
++        }
++        if (fd->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
++        {
++            SHCreateDirectoryExW(NULL, path, NULL);
++            continue;
++        }
++
++        /* the folder it goes in, should the descriptor not list it */
++        WCHAR parent[MAX_PATH];
++        StringCchCopyW(parent, _countof(parent), path);
++        PathRemoveFileSpecW(parent);
++        SHCreateDirectoryExW(NULL, parent, NULL);
++
++        if (!replaceAll && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
++        {
++            WCHAR caption[128] = L"", format[256] = L"", text[MAX_PATH + 256];
++            LPCWSTR args[] = { PathFindFileNameW(path) };
++
++            LoadStringW(shell32_hInstance, IDS_OVERWRITEFILE_CAPTION, caption, _countof(caption));
++            LoadStringW(shell32_hInstance, IDS_OVERWRITEFILE_TEXT, format, _countof(format));
++            if (!FormatMessageW(FORMAT_MESSAGE_FROM_STRING | FORMAT_MESSAGE_ARGUMENT_ARRAY, format, 0, 0, text,
++                                _countof(text), (va_list *)args))
++                StringCchCopyW(text, _countof(text), path);
++            int answer = MessageBoxW(m_hwndSite, text, caption, MB_YESNOCANCEL | MB_ICONWARNING);
++            if (answer == IDCANCEL)
++            {
++                cancelled = TRUE;
++                break;
++            }
++            if (answer == IDNO)
++                continue;
++            if (GetKeyState(VK_SHIFT) < 0)
++                replaceAll = TRUE;
++        }
++
++        FORMATETC contents;
++        STGMEDIUM data;
++        InitFormatEtc(contents, m_cfFileContents, TYMED_ISTREAM | TYMED_HGLOBAL);
++        contents.lindex = i;
++        if (FAILED(hr = pDataObject->GetData(&contents, &data)))
++            break;
++
++        HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++        if (file == INVALID_HANDLE_VALUE)
++        {
++            hr = HRESULT_FROM_WIN32(GetLastError());
++            ReleaseStgMedium(&data);
++            break;
++        }
++        BOOL ok = TRUE;
++        if (data.tymed == TYMED_ISTREAM)
++        {
++            for (;;)
++            {
++                ULONG got = 0;
++                DWORD written;
++                HRESULT hrRead = data.pstm->Read(buffer, 1024 * 1024, &got);
++
++                if (FAILED(hrRead))
++                {
++                    ok = FALSE;
++                    hr = hrRead;
++                    break;
++                }
++                if (!got)
++                    break;
++                if (!WriteFile(file, buffer, got, &written, NULL) || written != got)
++                {
++                    ok = FALSE;
++                    hr = HRESULT_FROM_WIN32(GetLastError());
++                    break;
++                }
++                done += got;
++                if (progress)
++                {
++                    progress->SetProgress64(done, total ? total : done);
++                    if (progress->HasUserCancelled())
++                    {
++                        cancelled = TRUE;
++                        ok = FALSE;
++                        break;
++                    }
++                }
++            }
++        }
++        else if (data.tymed == TYMED_HGLOBAL)
++        {
++            SIZE_T size = GlobalSize(data.hGlobal);
++            DWORD written;
++            if (fd->dwFlags & FD_FILESIZE)
++                size = min(size, (SIZE_T)fd->nFileSizeLow);
++            void *bytes = GlobalLock(data.hGlobal);
++            ok = bytes && WriteFile(file, bytes, (DWORD)size, &written, NULL) && written == size;
++            GlobalUnlock(data.hGlobal);
++            done += size;
++        }
++        if (ok && (fd->dwFlags & FD_WRITESTIME))
++            SetFileTime(file, NULL, NULL, &fd->ftLastWriteTime);
++        CloseHandle(file);
++        ReleaseStgMedium(&data);
++        if (!ok)
++        {
++            /* a file copied in part is no copy */
++            DeleteFileW(path);
++            break;
++        }
++        if ((fd->dwFlags & FD_ATTRIBUTES) && (fd->dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN)))
++            SetFileAttributesW(path, fd->dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN));
++        SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, path, NULL);
++    }
++    if (progress)
++        progress->StopProgressDialog();
++    if (buffer)
++        HeapFree(GetProcessHeap(), 0, buffer);
++    GlobalUnlock(medium.hGlobal);
++    ReleaseStgMedium(&medium);
++    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, m_sPathTarget, NULL);
++    return cancelled ? S_FALSE : hr;
++}
++
+ CFSDropTarget::~CFSDropTarget()
+ {
+     SHFree(m_sPathTarget);
+@@ -391,6 +597,8 @@
+         m_fAcceptFmt = TRUE;
+     else if (SUCCEEDED(pDataObject->QueryGetData(&fmt2)))
+         m_fAcceptFmt = TRUE;
++    else if (_IsVirtualDrop(pDataObject))
++        m_fAcceptFmt = TRUE;
+ 
+     m_grfKeyState = dwKeyState;
+ 
+@@ -446,6 +654,13 @@
+         ReleaseStgMedium(&medium);
+     }
+ 
++    /* virtual files are only ever copied */
++    if (m_fAcceptFmt && _IsVirtualDrop(pDataObject))
++    {
++        m_AllowedEffects &= DROPEFFECT_COPY;
++        m_dwDefaultEffect = DROPEFFECT_COPY;
++    }
++
+     if (!m_fAcceptFmt)
+         m_AllowedEffects = DROPEFFECT_NONE;
+     else
+@@ -513,6 +728,30 @@
+         }
+     }
+ 
++    /* Arctic: virtual files copy on a thread of their own (from a phone,
++     * minutes), the window answering meanwhile; the data object is called
++     * from there through its proxy */
++    if (*pdwEffect != DROPEFFECT_NONE && _IsVirtualDrop(pDataObject))
++    {
++        _DoDropData *data = static_cast<_DoDropData*>(HeapAlloc(GetProcessHeap(), 0, sizeof(_DoDropData)));
++        if (data)
++        {
++            data->This = this;
++            if (SUCCEEDED(CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pDataObject, &data->pStream)))
++            {
++                this->AddRef();
++                data->dwKeyState = dwKeyState;
++                data->pt = pt;
++                data->pdwEffect = DROPEFFECT_COPY;
++                if (SHCreateThread(CFSDropTarget::_DoDropThreadProc, data, CTF_COINIT | CTF_PROCESS_REF, NULL))
++                    return S_OK;
++                data->pStream->Release();
++                this->Release();
++            }
++            HeapFree(GetProcessHeap(), 0, data);
++        }
++    }
++
+     BOOL fIsOpAsync = FALSE;
+     CComPtr<IAsyncOperation> pAsyncOperation;
+ 
+@@ -567,6 +806,9 @@
+     InitFormatEtc (fmt, m_cfShellIDList, TYMED_HGLOBAL);
+     InitFormatEtc (fmt2, CF_HDROP, TYMED_HGLOBAL);
+ 
++    if (_IsVirtualDrop(pDataObject))
++        return _CopyVirtualFiles(pDataObject);
++
+     HRESULT hr;
+     bool bCopy = TRUE;
+     bool bLinking = FALSE;

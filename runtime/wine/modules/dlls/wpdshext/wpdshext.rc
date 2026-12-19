@@ -1,0 +1,76 @@
+/*
+ * wpdshext.dll: icons and strings
+ *
+ * phone.ico: smartphone of yeyushengfan258's Win11-icon-theme (GPL-3.0),
+ * https://github.com/yeyushengfan258/Win11-icon-theme
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ */
+
+#pragma code_page(65001)
+
+#include "windef.h"
+#include "winbase.h"
+#include "winuser.h"
+#include "winnls.h"
+#include "resource.h"
+
+/* @makedep: phone.ico */
+IDI_PHONE ICON phone.ico
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_PORTABLE_DEVICES "Portable Devices"
+    IDS_COL_NAME "Name"
+    IDS_COL_MODIFIED "Date modified"
+    IDS_COL_TYPE "Type"
+    IDS_COL_SIZE "Size"
+    IDS_COL_TOTAL "Total size"
+    IDS_COL_FREE "Free space"
+    IDS_TYPE_PHONE "Portable media player"
+    IDS_TYPE_STORAGE "Storage"
+    IDS_TYPE_FOLDER "File folder"
+    IDS_MENU_OPEN "&Open"
+    IDS_MENU_COPY "&Copy"
+    IDS_MENU_DELETE "&Delete"
+    IDS_MENU_RENAME "Rena&me"
+    IDS_DELETE_ONE "Are you sure you want to permanently delete “%s”?"
+    IDS_DELETE_MANY "Are you sure you want to permanently delete these %u items?"
+    IDS_DELETE_TITLE "Delete"
+    IDS_FAILED "The file could not be copied from the device."
+    IDS_MENU_PASTE "&Paste"
+    IDS_COPYING "Copying"
+    IDS_SEND_FAILED "Some files could not be copied to the device."
+}
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_PORTABLE_DEVICES "Портативні пристрої"
+    IDS_COL_NAME "Ім'я"
+    IDS_COL_MODIFIED "Дата змінення"
+    IDS_COL_TYPE "Тип"
+    IDS_COL_SIZE "Розмір"
+    IDS_COL_TOTAL "Загальний розмір"
+    IDS_COL_FREE "Вільно"
+    IDS_TYPE_PHONE "Портативний пристрій"
+    IDS_TYPE_STORAGE "Сховище"
+    IDS_TYPE_FOLDER "Папка з файлами"
+    IDS_MENU_OPEN "&Відкрити"
+    IDS_MENU_COPY "&Копіювати"
+    IDS_MENU_DELETE "&Видалити"
+    IDS_MENU_RENAME "Перей&менувати"
+    IDS_DELETE_ONE "Остаточно видалити «%s»?"
+    IDS_DELETE_MANY "Остаточно видалити ці елементи (%u)?"
+    IDS_DELETE_TITLE "Видалення"
+    IDS_FAILED "Не вдалося скопіювати файл із пристрою."
+    IDS_MENU_PASTE "Вст&авити"
+    IDS_COPYING "Копіювання"
+    IDS_SEND_FAILED "Деякі файли не вдалося скопіювати на пристрій."
+}

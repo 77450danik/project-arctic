@@ -1,0 +1,475 @@
+comctl32: the list view lays its items out in groups (LVM_ENABLEGROUPVIEW)
+
+Windows 10 and 11 show This PC in groups. The list view takes
+LVM_ENABLEGROUPVIEW, LVM_INSERTGROUP, LVM_REMOVEGROUP, LVM_REMOVEALLGROUPS,
+LVM_SETGROUPINFO, LVM_GETGROUPINFO, LVM_HASGROUP, LVM_ISGROUPVIEWENABLED and
+an item's LVIF_GROUPID. In the icon views (tiles too) each group's items are
+laid out in rows under a header with its name, always arranged; items of no
+group there is come last, without a header. Details and list views stay as
+they were.
+---
+--- a/dll/win32/comctl32/listview.c
++++ b/dll/win32/comctl32/listview.c
+@@ -173,8 +173,17 @@
+   LPARAM lParam;
+   INT iIndent;
+   ITEM_ID *id;
++  INT iGroupId;              /* LVIF_GROUPID (Arctic) */
+ } ITEM_INFO;
+ 
++/* Arctic: a group of LVM_INSERTGROUP, laid out in the icon views (tiles too) */
++typedef struct tagGROUP_INFO
++{
++  INT id;
++  WCHAR *header;
++  INT top;                   /* where its header lies, not offset by Origin; -1 with no items */
++} GROUP_INFO;
++
+ struct tagITEM_ID
+ {
+   UINT id;   /* item id */
+@@ -277,6 +286,9 @@
+   SIZE iconSpacing;
+   BOOL bTile;                /* LV_VIEW_TILE (Arctic): small icon view in tiles of tileSize */
+   SIZE tileSize;
++  BOOL bGroupView;           /* LVM_ENABLEGROUPVIEW (Arctic) */
++  HDPA hdpaGroups;           /* GROUP_INFO pointers, in their order */
++  INT nGroupHeaderHeight;
+   SIZE iconStateSize;
+   POINT currIconPos;        /* this is the position next icon will be placed */
+ 
+@@ -1588,9 +1600,18 @@
+     else return CallWindowProcA(proc, hwnd, uMsg, wParam, lParam);
+ }
+ 
++/* Arctic: the icon views (tiles too) lay the items out in their groups */
++static inline BOOL is_grouped(const LISTVIEW_INFO *infoPtr)
++{
++    return infoPtr->bGroupView && infoPtr->hdpaGroups && DPA_GetPtrCount(infoPtr->hdpaGroups) &&
++        !(infoPtr->dwStyle & LVS_OWNERDATA) &&
++        (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON);
++}
++
++/* grouped items are always arranged, as in Windows */
+ static inline BOOL is_autoarrange(const LISTVIEW_INFO *infoPtr)
+ {
+-    return (infoPtr->dwStyle & LVS_AUTOARRANGE) &&
++    return ((infoPtr->dwStyle & LVS_AUTOARRANGE) || is_grouped(infoPtr)) &&
+         (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON);
+ }
+ 
+@@ -2871,6 +2892,94 @@
+  *   SUCCESS : TRUE
+  *   FAILURE : FALSE
+  */
++/* Arctic: groups (LVM_ENABLEGROUPVIEW, LVM_INSERTGROUP) */
++static GROUP_INFO *LISTVIEW_FindGroup(const LISTVIEW_INFO *infoPtr, INT id, INT *index)
++{
++    INT i;
++
++    if (!infoPtr->hdpaGroups) return NULL;
++    for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaGroups); i++)
++    {
++        GROUP_INFO *group = DPA_GetPtr(infoPtr->hdpaGroups, i);
++
++        if (group->id != id) continue;
++        if (index) *index = i;
++        return group;
++    }
++    return NULL;
++}
++
++static INT LISTVIEW_ItemGroupId(const LISTVIEW_INFO *infoPtr, INT nItem)
++{
++    HDPA hdpaSubItems = DPA_GetPtr(infoPtr->hdpaItems, nItem);
++    ITEM_INFO *lpItem = hdpaSubItems ? DPA_GetPtr(hdpaSubItems, 0) : NULL;
++
++    return lpItem ? lpItem->iGroupId : I_GROUPIDNONE;
++}
++
++/* a header row: a line of the list's font with half a line above and below */
++static INT LISTVIEW_GroupHeaderHeight(const LISTVIEW_INFO *infoPtr)
++{
++    HDC hdc = GetDC(infoPtr->hwndSelf);
++    HFONT old = SelectObject(hdc, infoPtr->hFont);
++    TEXTMETRICW tm;
++
++    GetTextMetricsW(hdc, &tm);
++    SelectObject(hdc, old);
++    ReleaseDC(infoPtr->hwndSelf, hdc);
++    return tm.tmHeight * 2;
++}
++
++/* the items of each group in rows under its header, the groups in their
++ * order; items of no group there is come last, without a header */
++static void LISTVIEW_ArrangeGroups(LISTVIEW_INFO *infoPtr)
++{
++    INT nListWidth = infoPtr->rcList.right - infoPtr->rcList.left;
++    INT nGroups = DPA_GetPtrCount(infoPtr->hdpaGroups), header = LISTVIEW_GroupHeaderHeight(infoPtr);
++    INT g, i, y = 0;
++
++    infoPtr->nGroupHeaderHeight = header;
++    for (g = 0; g <= nGroups; g++)
++    {
++        GROUP_INFO *group = g < nGroups ? DPA_GetPtr(infoPtr->hdpaGroups, g) : NULL;
++        POINT pos = { 0, 0 };
++        BOOL any = FALSE;
++
++        for (i = 0; i < infoPtr->nItemCount; i++)
++        {
++            INT id = LISTVIEW_ItemGroupId(infoPtr, i);
++
++            if (group ? id != group->id : LISTVIEW_FindGroup(infoPtr, id, NULL) != NULL) continue;
++            if (!any)
++            {
++                any = TRUE;
++                if (group)
++                {
++                    group->top = y;
++                    y += header;
++                }
++                pos.y = y;
++            }
++            else
++            {
++                pos.x += infoPtr->nItemWidth;
++                if (pos.x + infoPtr->nItemWidth > nListWidth)
++                {
++                    pos.x = 0;
++                    pos.y += infoPtr->nItemHeight;
++                }
++            }
++            LISTVIEW_MoveIconTo(infoPtr, i, &pos, FALSE);
++        }
++        if (any)
++            y = pos.y + infoPtr->nItemHeight + header / 4;
++        else if (group)
++            group->top = -1;
++    }
++    /* the headers move with the items */
++    LISTVIEW_InvalidateList(infoPtr);
++}
++
+ static BOOL LISTVIEW_Arrange(LISTVIEW_INFO *infoPtr, INT nAlignCode)
+ {
+ #ifdef __REACTOS__
+@@ -2882,9 +2991,15 @@
+     INT i;
+ 
+     if (infoPtr->uView != LV_VIEW_ICON && infoPtr->uView != LV_VIEW_SMALLICON) return FALSE;
+-  
++
+     TRACE("nAlignCode=%d\n", nAlignCode);
+ 
++    if (is_grouped(infoPtr))
++    {
++        LISTVIEW_ArrangeGroups(infoPtr);
++        return TRUE;
++    }
++
+     if (nAlignCode == LVA_DEFAULT)
+     {
+ 	if (infoPtr->dwStyle & LVS_ALIGNLEFT) nAlignCode = LVA_ALIGNLEFT;
+@@ -4363,7 +4478,10 @@
+ 
+     if ((lpLVItem->mask & LVIF_TEXT) && textcmpWT(lpItem->hdr.pszText, lpLVItem->pszText, isW))
+ 	uChanged |= LVIF_TEXT;
+-   
++
++    if ((lpLVItem->mask & LVIF_GROUPID) && lpItem && lpItem->iGroupId != lpLVItem->iGroupId)
++	uChanged |= LVIF_GROUPID;
++
+     TRACE("change mask=0x%x\n", uChanged);
+     
+     memset(&nmlv, 0, sizeof(NMLISTVIEW));
+@@ -4415,6 +4533,14 @@
+     if (lpLVItem->mask & LVIF_INDENT)
+ 	lpItem->iIndent = lpLVItem->iIndent;
+ 
++    if (uChanged & LVIF_GROUPID)
++    {
++	lpItem->iGroupId = lpLVItem->iGroupId;
++	/* an inserted item is laid out after this; one that changed group moves now */
++	if (!isNew && is_grouped(infoPtr) && is_redrawing(infoPtr))
++	    LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
++    }
++
+     if (uChanged & LVIF_STATE)
+     {
+ 	if (lpItem && (stateMask & ~infoPtr->uCallbackMask))
+@@ -5270,6 +5396,30 @@
+  * RETURN:
+  * NoneX
+  */
++/* Arctic: each group's name over its items, in the list's text colour */
++static void LISTVIEW_RefreshGroups(const LISTVIEW_INFO *infoPtr, HDC hdc)
++{
++    INT g, pad = MulDiv(6, GetDeviceCaps(hdc, LOGPIXELSX), 96);
++    POINT Origin;
++
++    LISTVIEW_GetOrigin(infoPtr, &Origin);
++    SelectObject(hdc, infoPtr->hFont);
++    SetBkMode(hdc, TRANSPARENT);
++    SetTextColor(hdc, infoPtr->clrText == CLR_DEFAULT ? GetSysColor(COLOR_WINDOWTEXT) : infoPtr->clrText);
++    for (g = 0; g < DPA_GetPtrCount(infoPtr->hdpaGroups); g++)
++    {
++        GROUP_INFO *group = DPA_GetPtr(infoPtr->hdpaGroups, g);
++        RECT rc;
++
++        if (group->top < 0 || !group->header) continue;
++        rc.left = Origin.x + pad;
++        rc.right = infoPtr->rcList.right - pad;
++        rc.top = Origin.y + group->top;
++        rc.bottom = rc.top + infoPtr->nGroupHeaderHeight;
++        DrawTextW(hdc, group->header, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
++    }
++}
++
+ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcErase)
+ {
+     COLORREF oldTextColor = 0, oldBkColor = 0;
+@@ -5359,7 +5509,11 @@
+ 	if (infoPtr->uView == LV_VIEW_DETAILS)
+             LISTVIEW_RefreshReport(infoPtr, &i, hdc, cdmode);
+ 	else /* LV_VIEW_LIST, LV_VIEW_ICON or LV_VIEW_SMALLICON */
++	{
+ 	    LISTVIEW_RefreshList(infoPtr, &i, hdc, cdmode);
++	    if (is_grouped(infoPtr))
++	        LISTVIEW_RefreshGroups(infoPtr, hdc);
++	}
+ 
+ 	/* if we have a focus rect and it's visible, draw it */
+ 	if (infoPtr->bFocus && range.lower <= infoPtr->nFocusedItem &&
+@@ -5864,8 +6018,9 @@
+     if (is_autoarrange(infoPtr))
+     {
+ 	BOOL arrange = TRUE;
+-	if (dir < 0 && nItem >= infoPtr->nItemCount) arrange = FALSE;
+-	if (dir > 0 && nItem == infoPtr->nItemCount - 1) arrange = FALSE;
++	/* the last item changes nothing for the others, unless they are in groups */
++	if (dir < 0 && nItem >= infoPtr->nItemCount && !is_grouped(infoPtr)) arrange = FALSE;
++	if (dir > 0 && nItem == infoPtr->nItemCount - 1 && !is_grouped(infoPtr)) arrange = FALSE;
+ 	if (arrange) LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
+     }
+ 
+@@ -7055,6 +7210,9 @@
+         lpLVItem->iIndent = lpItem->iIndent;
+     }
+ 
++    if (lpLVItem->mask & LVIF_GROUPID)
++        lpLVItem->iGroupId = lpItem->iGroupId;
++
+     return TRUE;
+ }
+ 
+@@ -7948,7 +8106,8 @@
+     if (!is_assignable_item(lpLVItem, infoPtr->dwStyle)) return -1;
+ 
+     if (!(lpItem = Alloc(sizeof(ITEM_INFO)))) return -1;
+-    
++    lpItem->iGroupId = I_GROUPIDNONE;
++
+     /* insert item in listview control data structure */
+     if ( !(hdpaSubItems = DPA_Create(8)) ) goto fail;
+     if ( !DPA_SetPtr(hdpaSubItems, 0, lpItem) ) assert (FALSE);
+@@ -9338,6 +9497,111 @@
+   return rc == NFR_UNICODE;
+ }
+ 
++/* Arctic: groups, in the icon views and tiles; Windows shows them in details
++ * too, here that view stays as it was */
++static void LISTVIEW_GroupsChanged(LISTVIEW_INFO *infoPtr)
++{
++    if (infoPtr->uView != LV_VIEW_ICON && infoPtr->uView != LV_VIEW_SMALLICON) return;
++    LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
++    LISTVIEW_UpdateScroll(infoPtr);
++    LISTVIEW_InvalidateList(infoPtr);
++}
++
++static WCHAR *LISTVIEW_GroupHeaderDup(const WCHAR *text)
++{
++    WCHAR *copy;
++
++    if (!text || !(copy = Alloc((lstrlenW(text) + 1) * sizeof(WCHAR)))) return NULL;
++    lstrcpyW(copy, text);
++    return copy;
++}
++
++static void LISTVIEW_FreeGroup(GROUP_INFO *group)
++{
++    if (group->header) Free(group->header);
++    Free(group);
++}
++
++static INT LISTVIEW_EnableGroupView(LISTVIEW_INFO *infoPtr, BOOL enable)
++{
++    if (infoPtr->dwStyle & LVS_OWNERDATA) return -1;
++    if (infoPtr->bGroupView == !!enable) return 0;
++    infoPtr->bGroupView = !!enable;
++    LISTVIEW_GroupsChanged(infoPtr);
++    return 1;
++}
++
++static INT LISTVIEW_InsertGroup(LISTVIEW_INFO *infoPtr, INT index, const LVGROUP *lvg)
++{
++    GROUP_INFO *group;
++    INT count;
++
++    if (!lvg || !(lvg->mask & LVGF_GROUPID) || LISTVIEW_FindGroup(infoPtr, lvg->iGroupId, NULL)) return -1;
++    if (!infoPtr->hdpaGroups && !(infoPtr->hdpaGroups = DPA_Create(4))) return -1;
++    if (!(group = Alloc(sizeof(*group)))) return -1;
++    group->id = lvg->iGroupId;
++    group->top = -1;
++    if (lvg->mask & LVGF_HEADER) group->header = LISTVIEW_GroupHeaderDup(lvg->pszHeader);
++    count = DPA_GetPtrCount(infoPtr->hdpaGroups);
++    if (index < 0 || index > count) index = count;
++    if ((index = DPA_InsertPtr(infoPtr->hdpaGroups, index, group)) == -1)
++    {
++        LISTVIEW_FreeGroup(group);
++        return -1;
++    }
++    LISTVIEW_GroupsChanged(infoPtr);
++    return index;
++}
++
++static INT LISTVIEW_RemoveGroup(LISTVIEW_INFO *infoPtr, INT id)
++{
++    GROUP_INFO *group;
++    INT index;
++
++    if (!(group = LISTVIEW_FindGroup(infoPtr, id, &index))) return -1;
++    DPA_DeletePtr(infoPtr->hdpaGroups, index);
++    LISTVIEW_FreeGroup(group);
++    LISTVIEW_GroupsChanged(infoPtr);
++    return index;
++}
++
++static void LISTVIEW_RemoveAllGroups(LISTVIEW_INFO *infoPtr)
++{
++    INT i;
++
++    if (!infoPtr->hdpaGroups) return;
++    for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaGroups); i++)
++        LISTVIEW_FreeGroup(DPA_GetPtr(infoPtr->hdpaGroups, i));
++    DPA_DeleteAllPtrs(infoPtr->hdpaGroups);
++    LISTVIEW_GroupsChanged(infoPtr);
++}
++
++static INT LISTVIEW_SetGroupInfo(LISTVIEW_INFO *infoPtr, INT id, const LVGROUP *lvg)
++{
++    GROUP_INFO *group;
++
++    if (!lvg || !(group = LISTVIEW_FindGroup(infoPtr, id, NULL))) return -1;
++    if (lvg->mask & LVGF_HEADER)
++    {
++        if (group->header) Free(group->header);
++        group->header = LISTVIEW_GroupHeaderDup(lvg->pszHeader);
++    }
++    if (lvg->mask & LVGF_GROUPID) group->id = lvg->iGroupId;
++    LISTVIEW_GroupsChanged(infoPtr);
++    return group->id;
++}
++
++static INT LISTVIEW_GetGroupInfo(const LISTVIEW_INFO *infoPtr, INT id, LVGROUP *lvg)
++{
++    GROUP_INFO *group;
++
++    if (!lvg || !(group = LISTVIEW_FindGroup(infoPtr, id, NULL))) return -1;
++    if (lvg->mask & LVGF_GROUPID) lvg->iGroupId = group->id;
++    if ((lvg->mask & LVGF_HEADER) && lvg->pszHeader && lvg->cchHeader > 0)
++        lstrcpynW(lvg->pszHeader, group->header ? group->header : L"", lvg->cchHeader);
++    return group->id;
++}
++
+ /*
+  * DESCRIPTION:
+  *   sets the control view mode
+@@ -10608,6 +10872,13 @@
+   for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaColumns); i++)
+       Free(DPA_GetPtr(infoPtr->hdpaColumns, i));
+   DPA_Destroy(infoPtr->hdpaColumns);
++  /* groups (Arctic) */
++  if (infoPtr->hdpaGroups)
++  {
++      for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaGroups); i++)
++          LISTVIEW_FreeGroup(DPA_GetPtr(infoPtr->hdpaGroups, i));
++      DPA_Destroy(infoPtr->hdpaGroups);
++  }
+   ranges_destroy(infoPtr->selectionRanges);
+ #ifdef __REACTOS__
+   infoPtr->selectionRanges = NULL; /* See note in ranges_clone */
+@@ -11568,7 +11839,8 @@
+   case LVM_EDITLABELW:
+     return (LRESULT)LISTVIEW_EditLabelT(infoPtr, (INT)wParam,
+                                         uMsg == LVM_EDITLABELW);
+-  /* case LVM_ENABLEGROUPVIEW: */
++  case LVM_ENABLEGROUPVIEW:
++    return LISTVIEW_EnableGroupView(infoPtr, (BOOL)wParam);
+ 
+   case LVM_ENSUREVISIBLE:
+     return LISTVIEW_EnsureVisible(infoPtr, (INT)wParam, (BOOL)lParam);
+@@ -11607,7 +11879,8 @@
+   case LVM_GETEXTENDEDLISTVIEWSTYLE:
+     return infoPtr->dwLvExStyle;
+ 
+-  /* case LVM_GETGROUPINFO: */
++  case LVM_GETGROUPINFO:
++    return LISTVIEW_GetGroupInfo(infoPtr, (INT)wParam, (LVGROUP *)lParam);
+ 
+   /* case LVM_GETGROUPMETRICS: */
+ 
+@@ -11724,7 +11997,8 @@
+     FIXME("LVM_GETWORKAREAS: unimplemented\n");
+     return FALSE;
+ 
+-  /* case LVM_HASGROUP: */
++  case LVM_HASGROUP:
++    return LISTVIEW_FindGroup(infoPtr, (INT)wParam, NULL) != NULL;
+ 
+   case LVM_HITTEST:
+     return LISTVIEW_HitTest(infoPtr, (LPLVHITTESTINFO)lParam, FALSE, TRUE);
+@@ -11734,7 +12008,8 @@
+     return LISTVIEW_InsertColumnT(infoPtr, (INT)wParam, (LPLVCOLUMNW)lParam,
+                                   uMsg == LVM_INSERTCOLUMNW);
+ 
+-  /* case LVM_INSERTGROUP: */
++  case LVM_INSERTGROUP:
++    return LISTVIEW_InsertGroup(infoPtr, (INT)wParam, (const LVGROUP *)lParam);
+ 
+   /* case LVM_INSERTGROUPSORTED: */
+ 
+@@ -11744,7 +12019,8 @@
+ 
+   /* case LVM_INSERTMARKHITTEST: */
+ 
+-  /* case LVM_ISGROUPVIEWENABLED: */
++  case LVM_ISGROUPVIEWENABLED:
++    return infoPtr->bGroupView;
+ 
+   case LVM_ISITEMVISIBLE:
+     return LISTVIEW_IsItemVisible(infoPtr, (INT)wParam);
+@@ -11762,9 +12038,12 @@
+   case LVM_REDRAWITEMS:
+     return LISTVIEW_RedrawItems(infoPtr, (INT)wParam, (INT)lParam);
+ 
+-  /* case LVM_REMOVEALLGROUPS: */
++  case LVM_REMOVEALLGROUPS:
++    LISTVIEW_RemoveAllGroups(infoPtr);
++    return 0;
+ 
+-  /* case LVM_REMOVEGROUP: */
++  case LVM_REMOVEGROUP:
++    return LISTVIEW_RemoveGroup(infoPtr, (INT)wParam);
+ 
+   case LVM_SCROLL:
+     return LISTVIEW_Scroll(infoPtr, (INT)wParam, (INT)lParam);
+@@ -11792,7 +12071,8 @@
+   case LVM_SETEXTENDEDLISTVIEWSTYLE:
+     return LISTVIEW_SetExtendedListViewStyle(infoPtr, (DWORD)wParam, (DWORD)lParam);
+ 
+-  /* case LVM_SETGROUPINFO: */
++  case LVM_SETGROUPINFO:
++    return LISTVIEW_SetGroupInfo(infoPtr, (INT)wParam, (const LVGROUP *)lParam);
+ 
+   /* case LVM_SETGROUPMETRICS: */
+ 

@@ -326,14 +326,33 @@ static HRESULT copy_engine_move(struct file_operation *operation, struct copy_en
         return COPYENGINE_E_FLD_IS_FILE_DEST;
     if (dst_attrs == INVALID_FILE_ATTRIBUTES || (IsAttribFile(src_attrs) && IsAttribFile(dst_attrs)))
     {
-        if (MoveFileExW(item_path, path, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING))
+        BOOL moved = FALSE;
+        DWORD err = 0;
+
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            if (MoveFileExW(item_path, path, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING))
+            {
+                moved = TRUE;
+                break;
+            }
+            err = GetLastError();
+            if (err != ERROR_SHARING_VIOLATION)
+                break;
+            Sleep(50);
+        }
+        if (moved)
         {
             if (FAILED((hr = SHCreateItemFromParsingName(path, NULL, &IID_IShellItem, (void **)dest_folder))))
                 return hr;
             return COPYENGINE_S_DONT_PROCESS_CHILDREN;
         }
-        IShellItem_Release(*dest_folder);
-        return HRESULT_FROM_WIN32(GetLastError());
+        if (*dest_folder)
+        {
+            IShellItem_Release(*dest_folder);
+            *dest_folder = NULL;
+        }
+        return HRESULT_FROM_WIN32(err);
     }
 
     /* Merge directory to existing directory. */
@@ -355,7 +374,7 @@ static HRESULT copy_engine_move(struct file_operation *operation, struct copy_en
 static HRESULT perform_file_operations(struct file_operation *operation)
 {
     struct copy_engine_operation *op;
-    HRESULT hr;
+    HRESULT hr, first_err = S_OK;
 
     file_operation_notify(operation, NULL, FALSE, NULL, notify_start_operations);
     set_file_operation_progress(operation, 0, 0);
@@ -410,10 +429,15 @@ static HRESULT perform_file_operations(struct file_operation *operation)
         }
         set_file_operation_progress(operation, list_count(&operation->ops), operation->progress_sofar + 1);
         TRACE("op %d, hr %#lx.\n", op->opcode, hr);
-        operation->aborted = FAILED(hr) || operation->aborted;
+        if (FAILED(hr))
+        {
+            if (SUCCEEDED(first_err))
+                first_err = hr;
+            operation->aborted = TRUE;
+        }
     }
     file_operation_notify(operation, NULL, FALSE, NULL, notify_finish_operations);
-    return S_OK;
+    return first_err;
 }
 
 static inline struct file_operation *impl_from_IFileOperation(IFileOperation *iface)

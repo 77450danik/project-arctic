@@ -1,0 +1,401 @@
+shell32: This PC shows the items of its delegate folders (phones)
+
+As in Windows, the namespace extensions under MyComputer\NameSpace\
+DelegateFolders (Portable Devices: wpdshext.dll) have their items among This
+PC's own. Each folder is given an IMalloc (IDelegateFolder::SetItemAlloc)
+that wraps the items it makes (DELEGATEITEMID, outer type 0x0E, its CLSID
+after its bytes); This PC sends every request about such an item to its
+folder, sorts them after the drives, and parses names it does not know there.
+DefView puts them in "Devices and drives".
+---
+--- a/dll/win32/shell32/folders/CDrivesFolder.h
++++ b/dll/win32/shell32/folders/CDrivesFolder.h
+@@ -37,6 +37,14 @@
+         LPITEMIDLIST pidlRoot;    /* absolute pidl */
+         CComPtr<IShellFolder2> m_regFolder;
+         INT8 m_DriveDisplayMode;
++        /* Arctic: the folders of MyComputer\NameSpace\DelegateFolders (Portable
++         * Devices), whose items are This PC's own */
++        struct { CLSID clsid; CComPtr<IShellFolder2> psf; } m_Delegates[8];
++        UINT m_cDelegates = 0;
++        BOOL m_bDelegatesLoaded = FALSE;
++        void _LoadDelegates();
++        IShellFolder2 *_DelegateOf(PCUIDLIST_RELATIVE pidl);
++        HRESULT _AppendDelegateItems(HWND hwndOwner, DWORD dwFlags, IEnumIDList **ppEnum);
+ 
+     public:
+         CDrivesFolder();
+--- a/dll/win32/shell32/folders/CDrivesFolder.cpp
++++ b/dll/win32/shell32/folders/CDrivesFolder.cpp
+@@ -673,7 +673,8 @@
+     public CEnumIDListBase
+ {
+     public:
+-        HRESULT WINAPI Initialize(HWND hwndOwner, DWORD dwFlags, IEnumIDList* pRegEnumerator)
++        HRESULT WINAPI Initialize(HWND hwndOwner, DWORD dwFlags, IEnumIDList* pRegEnumerator,
++                                  IEnumIDList* pDelegateEnumerator)
+         {
+             /* enumerate the folders */
+             if (dwFlags & SHCONTF_FOLDERS)
+@@ -691,6 +692,10 @@
+             /* Enumerate the items of the reg folder */
+             AppendItemsFromEnumerator(pRegEnumerator);
+ 
++            /* Arctic: and those of the delegate folders (phones, cameras) */
++            if (pDelegateEnumerator)
++                AppendItemsFromEnumerator(pDelegateEnumerator);
++
+             return S_OK;
+         }
+ 
+@@ -700,6 +705,185 @@
+ };
+ 
+ /***********************************************************************
++ * Arctic: delegate folders
++ *
++ * As in Windows, a namespace extension under MyComputer\NameSpace\
++ * DelegateFolders (Portable Devices: phones, cameras) has its items shown
++ * among This PC's own. It is given an IMalloc (IDelegateFolder::SetItemAlloc)
++ * that wraps each item it makes: DELEGATEITEMID (size, the outer type, the
++ * size of its own bytes), its bytes, then its CLSID, by which This PC finds
++ * whom to ask about the item.
++ */
++#define PT_ARCTIC_DELEGATE 0x0E /* the outer type: none of the shell's own, not under PT_FOLDERTYPEMASK */
++#define ARCTIC_DELEGATE_OUTER (PT_ARCTIC_DELEGATE | ('A' << 8))
++
++static const IID IID_IDelegateFolder_Arctic =
++    {0xadd8ba80, 0x002b, 0x11d0, {0x8f, 0x0f, 0x00, 0xc0, 0x4f, 0xd7, 0xd0, 0x62}};
++
++#include <pshpack1.h>
++typedef struct
++{
++    WORD cbSize;
++    WORD wOuter;
++    WORD cbInner;
++    BYTE rgb[1];
++} ARCTIC_DELEGATEITEMID;
++#include <poppack.h>
++
++/* IDelegateFolder, as Windows has it: IUnknown, then SetItemAlloc */
++struct IArcticDelegateFolder : public IUnknown
++{
++    STDMETHOD(SetItemAlloc)(IMalloc *pmalloc) = 0;
++};
++
++class CDelegateMalloc : public IMalloc
++{
++    LONG m_cRefs = 1;
++    CLSID m_clsid;
++public:
++    CDelegateMalloc(REFCLSID clsid) : m_clsid(clsid) {}
++
++    STDMETHOD(QueryInterface)(REFIID riid, void **ppv) override
++    {
++        if (riid == IID_IUnknown || riid == IID_IMalloc)
++        {
++            *ppv = static_cast<IMalloc *>(this);
++            AddRef();
++            return S_OK;
++        }
++        *ppv = NULL;
++        return E_NOINTERFACE;
++    }
++    STDMETHOD_(ULONG, AddRef)() override { return InterlockedIncrement(&m_cRefs); }
++    STDMETHOD_(ULONG, Release)() override
++    {
++        ULONG refs = InterlockedDecrement(&m_cRefs);
++        if (!refs)
++            delete this;
++        return refs;
++    }
++    /* an item for cb bytes of the delegate's own, at rgb, with the
++     * terminating empty item after it */
++    STDMETHOD_(void *, Alloc)(SIZE_T cb) override
++    {
++        SIZE_T size = FIELD_OFFSET(ARCTIC_DELEGATEITEMID, rgb) + cb + sizeof(CLSID);
++        if (size > 0xfff0)
++            return NULL;
++        ARCTIC_DELEGATEITEMID *item = (ARCTIC_DELEGATEITEMID *)CoTaskMemAlloc(size + sizeof(USHORT));
++        if (!item)
++            return NULL;
++        ZeroMemory(item, size + sizeof(USHORT));
++        item->cbSize = (WORD)size;
++        item->wOuter = ARCTIC_DELEGATE_OUTER;
++        item->cbInner = (WORD)cb;
++        CopyMemory(item->rgb + cb, &m_clsid, sizeof(CLSID));
++        return item;
++    }
++    STDMETHOD_(void *, Realloc)(void *pv, SIZE_T cb) override { return CoTaskMemRealloc(pv, cb); }
++    STDMETHOD_(void, Free)(void *pv) override { CoTaskMemFree(pv); }
++    STDMETHOD_(SIZE_T, GetSize)(void *pv) override { return (SIZE_T)-1; }
++    STDMETHOD_(int, DidAlloc)(void *pv) override { return -1; }
++    STDMETHOD_(void, HeapMinimize)() override {}
++};
++
++static const CLSID *DelegateItemClsid(PCUIDLIST_RELATIVE pidl)
++{
++    const ARCTIC_DELEGATEITEMID *item = (const ARCTIC_DELEGATEITEMID *)pidl;
++
++    if (!pidl || pidl->mkid.cb < FIELD_OFFSET(ARCTIC_DELEGATEITEMID, rgb) + sizeof(CLSID) ||
++        item->wOuter != ARCTIC_DELEGATE_OUTER ||
++        FIELD_OFFSET(ARCTIC_DELEGATEITEMID, rgb) + item->cbInner + sizeof(CLSID) > pidl->mkid.cb)
++        return NULL;
++    return (const CLSID *)(item->rgb + item->cbInner);
++}
++
++void CDrivesFolder::_LoadDelegates()
++{
++    HKEY hKey;
++
++    if (m_bDelegatesLoaded)
++        return;
++    m_bDelegatesLoaded = TRUE;
++    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
++                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MyComputer\\NameSpace\\DelegateFolders",
++                      0, KEY_READ, &hKey) != ERROR_SUCCESS)
++        return;
++    WCHAR szName[64];
++    for (DWORD i = 0; m_cDelegates < _countof(m_Delegates) &&
++                      RegEnumKeyW(hKey, i, szName, _countof(szName)) == ERROR_SUCCESS; i++)
++    {
++        CLSID clsid;
++        CComPtr<IShellFolder2> psf;
++        CComPtr<IPersistFolder> ppf;
++        CComPtr<IArcticDelegateFolder> pdf;
++
++        if (FAILED(CLSIDFromString(szName, &clsid)) ||
++            FAILED(SHCoCreateInstance(NULL, &clsid, NULL, IID_PPV_ARG(IShellFolder2, &psf))) ||
++            FAILED(psf->QueryInterface(IID_PPV_ARG(IPersistFolder, &ppf))) || FAILED(ppf->Initialize(pidlRoot)) ||
++            FAILED(psf->QueryInterface(IID_IDelegateFolder_Arctic, (void **)&pdf)))
++            continue;
++        CDelegateMalloc *pMalloc = new CDelegateMalloc(clsid);
++        if (!pMalloc)
++            continue;
++        HRESULT hr = pdf->SetItemAlloc(pMalloc);
++        pMalloc->Release();
++        if (FAILED(hr))
++            continue;
++        m_Delegates[m_cDelegates].clsid = clsid;
++        m_Delegates[m_cDelegates].psf = psf;
++        m_cDelegates++;
++    }
++    RegCloseKey(hKey);
++}
++
++IShellFolder2 *CDrivesFolder::_DelegateOf(PCUIDLIST_RELATIVE pidl)
++{
++    const CLSID *clsid = DelegateItemClsid(pidl);
++
++    if (!clsid)
++        return NULL;
++    _LoadDelegates();
++    for (UINT i = 0; i < m_cDelegates; i++)
++        if (m_Delegates[i].clsid == *clsid)
++            return m_Delegates[i].psf;
++    return NULL;
++}
++
++/* the items of every delegate folder, in one list */
++class CDelegateItemsEnum : public CEnumIDListBase
++{
++public:
++    HRESULT WINAPI Initialize(IShellFolder2 **folders, UINT count, HWND hwndOwner, DWORD dwFlags)
++    {
++        for (UINT i = 0; i < count; i++)
++        {
++            CComPtr<IEnumIDList> pEnum;
++            if (folders[i]->EnumObjects(hwndOwner, dwFlags, &pEnum) == S_OK && pEnum)
++                AppendItemsFromEnumerator(pEnum);
++        }
++        return S_OK;
++    }
++
++    BEGIN_COM_MAP(CDelegateItemsEnum)
++    COM_INTERFACE_ENTRY_IID(IID_IEnumIDList, IEnumIDList)
++    END_COM_MAP()
++};
++
++HRESULT CDrivesFolder::_AppendDelegateItems(HWND hwndOwner, DWORD dwFlags, IEnumIDList **ppEnum)
++{
++    IShellFolder2 *folders[_countof(m_Delegates)];
++
++    *ppEnum = NULL;
++    _LoadDelegates();
++    if (!m_cDelegates || !(dwFlags & SHCONTF_FOLDERS))
++        return S_FALSE;
++    for (UINT i = 0; i < m_cDelegates; i++)
++        folders[i] = m_Delegates[i].psf;
++    return ShellObjectCreatorInit<CDelegateItemsEnum>(folders, m_cDelegates, hwndOwner, dwFlags,
++                                                      IID_PPV_ARG(IEnumIDList, ppEnum));
++}
++
++/***********************************************************************
+ *   IShellFolder [MyComputer] implementation
+ */
+ 
+@@ -817,6 +1001,15 @@
+         }
+     }
+ 
++    else
++    {
++        /* Arctic: a name of a delegate's item ("Pixel 6\Internal shared storage\DCIM") */
++        _LoadDelegates();
++        for (UINT i = 0; i < m_cDelegates && FAILED(hr); i++)
++            hr = m_Delegates[i].psf->ParseDisplayName(hwndOwner, pbc, lpszDisplayName, pchEaten, ppidl,
++                                                      pdwAttributes);
++    }
++
+     TRACE("(%p)->(-- ret=0x%08x)\n", this, hr);
+ 
+     return hr;
+@@ -827,10 +1020,12 @@
+ */
+ HRESULT WINAPI CDrivesFolder::EnumObjects(HWND hwndOwner, DWORD dwFlags, LPENUMIDLIST *ppEnumIDList)
+ {
+-    CComPtr<IEnumIDList> pRegEnumerator;
++    CComPtr<IEnumIDList> pRegEnumerator, pDelegateEnumerator;
+     m_regFolder->EnumObjects(hwndOwner, dwFlags, &pRegEnumerator);
++    _AppendDelegateItems(hwndOwner, dwFlags, &pDelegateEnumerator);
+ 
+-    return ShellObjectCreatorInit<CDrivesFolderEnum>(hwndOwner, dwFlags, pRegEnumerator, IID_PPV_ARG(IEnumIDList, ppEnumIDList));
++    return ShellObjectCreatorInit<CDrivesFolderEnum>(hwndOwner, dwFlags, pRegEnumerator, (IEnumIDList *)pDelegateEnumerator,
++                                                     IID_PPV_ARG(IEnumIDList, ppEnumIDList));
+ }
+ 
+ /**************************************************************************
+@@ -844,6 +1039,9 @@
+     if (!pidl)
+         return E_INVALIDARG;
+ 
++    if (IShellFolder2 *psfDelegate = _DelegateOf(pidl))
++        return psfDelegate->BindToObject(pidl, pbcReserved, riid, ppvOut);
++
+     if (_ILIsSpecialFolder(pidl))
+         return m_regFolder->BindToObject(pidl, pbcReserved, riid, ppvOut);
+ 
+@@ -873,6 +1071,9 @@
+ */
+ HRESULT WINAPI CDrivesFolder::BindToStorage(PCUIDLIST_RELATIVE pidl, LPBC pbcReserved, REFIID riid, LPVOID *ppvOut)
+ {
++    if (IShellFolder2 *psfDelegate = _DelegateOf(pidl))
++        return psfDelegate->BindToStorage(pidl, pbcReserved, riid, ppvOut);
++
+     FIXME("(%p)->(pidl=%p,%p,%s,%p) stub\n", this,
+           pidl, pbcReserved, shdebugstr_guid (&riid), ppvOut);
+ 
+@@ -897,6 +1098,15 @@
+         return E_INVALIDARG;
+     }
+ 
++    /* Arctic: a delegate's items after the drives, among themselves as their folder says */
++    {
++        IShellFolder2 *psf1 = _DelegateOf(pidl1), *psf2 = _DelegateOf(pidl2);
++        if (psf1 && psf1 == psf2)
++            return psf1->CompareIDs(lParam, pidl1, pidl2);
++        if (psf1 || psf2)
++            return MAKE_COMPARE_HRESULT(psf1 ? 1 : -1);
++    }
++
+     CHAR* pszDrive1 = _ILIsDrive(pidl1) ? _ILGetDataPointer(pidl1)->u.drive.szDriveName : NULL;
+     if (!pszDrive1 && !IsRegItem(pidl1) && FAILED_UNEXPECTEDLY(E_INVALIDARG))
+         return E_INVALIDARG;
+@@ -1032,7 +1242,14 @@
+     {
+         for (UINT i = 0; i < cidl; ++i)
+         {
+-            if (_ILIsDrive(apidl[i]))
++            if (IShellFolder2 *psfDelegate = _DelegateOf(apidl[i]))
++            {
++                SFGAOF attributes = *rgfInOut;
++                if (FAILED(psfDelegate->GetAttributesOf(1, &apidl[i], &attributes)))
++                    attributes = 0;
++                *rgfInOut &= attributes;
++            }
++            else if (_ILIsDrive(apidl[i]))
+             {
+                 *rgfInOut &= dwDriveAttributes;
+ 
+@@ -1086,6 +1303,18 @@
+     if (!ppvOut)
+         return hr;
+ 
++    /* Arctic: a delegate's items go to it, all of them its own */
++    if (cidl && apidl)
++    {
++        if (IShellFolder2 *psfDelegate = _DelegateOf(apidl[0]))
++        {
++            for (UINT i = 1; i < cidl; i++)
++                if (_DelegateOf(apidl[i]) != psfDelegate)
++                    return E_INVALIDARG;
++            return psfDelegate->GetUIObjectOf(hwndOwner, cidl, apidl, riid, prgfInOut, ppvOut);
++        }
++    }
++
+     *ppvOut = NULL;
+ 
+     if (IsEqualIID (riid, IID_IContextMenu) && (cidl >= 1))
+@@ -1140,6 +1369,9 @@
+     if (!strRet)
+         return E_INVALIDARG;
+ 
++    if (IShellFolder2 *psfDelegate = _DelegateOf(pidl))
++        return psfDelegate->GetDisplayNameOf(pidl, dwFlags, strRet);
++
+     if (!_ILIsPidlSimple (pidl))
+     {
+         return SHELL32_GetDisplayNameOfChild(this, pidl, dwFlags, strRet);
+@@ -1233,6 +1465,8 @@
+ HRESULT WINAPI CDrivesFolder::SetNameOf(HWND hwndOwner, PCUITEMID_CHILD pidl,
+                                         LPCOLESTR lpName, DWORD dwFlags, PITEMID_CHILD *pPidlOut)
+ {
++    if (IShellFolder2 *psfDelegate = _DelegateOf(pidl))
++        return psfDelegate->SetNameOf(hwndOwner, pidl, lpName, dwFlags, pPidlOut);
+     if (_ILIsDrive(pidl))
+     {
+         WCHAR szDrive[8];
+@@ -1289,6 +1523,8 @@
+ 
+ HRESULT WINAPI CDrivesFolder::GetDetailsEx(PCUITEMID_CHILD pidl, const SHCOLUMNID *pscid, VARIANT *pv)
+ {
++    if (IShellFolder2 *psfDelegate = _DelegateOf(pidl))
++        return psfDelegate->GetDetailsEx(pidl, pscid, pv);
+     const CLSID *pCLSID = IsRegItem(pidl);
+     if (pscid->fmtid == FMTID_ShellDetails)
+     {
+@@ -1325,6 +1561,19 @@
+     if (!psd || iColumn >= _countof(MyComputerSFHeader))
+         return E_INVALIDARG;
+ 
++    /* Arctic: a delegate's columns are This PC's: name, type, total size, free space */
++    if (pidl)
++    {
++        if (IShellFolder2 *psfDelegate = _DelegateOf(pidl))
++        {
++            if (iColumn < 4)
++                return psfDelegate->GetDetailsOf(pidl, iColumn, psd);
++            psd->str.uType = STRRET_CSTR;
++            psd->str.cStr[0] = 0;
++            return S_OK;
++        }
++    }
++
+     if (!pidl)
+     {
+         psd->fmt = MyComputerSFHeader[iColumn].fmt;
+--- a/dll/win32/shell32/CDefView.cpp
++++ b/dll/win32/shell32/CDefView.cpp
+@@ -4216,7 +4216,11 @@
+ 
+ int CDefView::ThisPCGroup(PCUITEMID_CHILD pidl)
+ {
+-    return _ILIsDrive(pidl) ? THISPC_GROUP_DEVICES : THISPC_GROUP_FOLDERS;
++    /* the drives, and the items of the delegate folders (phones, cameras:
++     * CDrivesFolder's PT_ARCTIC_DELEGATE) */
++    if (_ILIsDrive(pidl) || (pidl && pidl->mkid.cb > 2 && pidl->mkid.abID[0] == 0x0E))
++        return THISPC_GROUP_DEVICES;
++    return THISPC_GROUP_FOLDERS;
+ }
+ 
+ void CDefView::UpdateGroups()

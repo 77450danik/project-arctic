@@ -1,0 +1,5 @@
+; for a native build (the Wine build takes wpdshext.spec)
+LIBRARY wpdshext.dll
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE

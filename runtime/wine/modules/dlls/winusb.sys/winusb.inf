@@ -6,6 +6,7 @@ Class=USBDevice
 [Manufacturer]
 Android=android_section
 WinUSB=winusb_section
+MTP=mtp_section
 
 [android_section]
 Android ADB Interface=adb_section,USB\Class_ff&SubClass_42&Prot_01
@@ -13,6 +14,24 @@ Android Bootloader Interface=adb_section,USB\Class_ff&SubClass_42&Prot_03
 
 [winusb_section]
 WinUsb Device=winusb_device_section,USB\MS_COMP_WINUSB
+
+; Phones and cameras (MTP, PTP): WinUSB until a WPD driver, under Arctic's own
+; interface, not GUID_DEVINTERFACE_WPD (that one answers WPD's own requests);
+; portabledeviceapi.dll talks MTP over it
+[mtp_section]
+MTP Device=mtp_device_section,USB\Class_06&SubClass_01&Prot_01
+MTP Device=mtp_device_section,USB\MS_COMP_MTP
+
+[mtp_device_section]
+
+[mtp_device_section.HW]
+AddReg=mtp_hw_addreg
+
+[mtp_hw_addreg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{aa352c4f-82a7-448d-8ef7-b1829b673064}"
+
+[mtp_device_section.Services]
+AddService = WinUSB,0x2,svc_section
 
 [adb_section]
 

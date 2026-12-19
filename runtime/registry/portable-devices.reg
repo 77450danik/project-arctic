@@ -1,0 +1,25 @@
+REGEDIT4
+
+; Phones and cameras in This PC, as Windows shows them (wpdshext.dll):
+; Windows' own Portable Devices namespace, its devices among This PC's items
+; through DelegateFolders (ReactOS 0135), under "Devices and drives". The
+; namespace itself is not listed (SFGAO_NONENUMERATED); its path still opens.
+[HKEY_LOCAL_MACHINE\Software\Classes\CLSID\{35786D3C-B075-49B9-88DD-029876E11C01}]
+@="Portable Devices"
+"LocalizedString"="@C:\\Windows\\System32\\wpdshext.dll,-100"
+
+[HKEY_LOCAL_MACHINE\Software\Classes\CLSID\{35786D3C-B075-49B9-88DD-029876E11C01}\InProcServer32]
+@="C:\\Windows\\System32\\wpdshext.dll"
+"ThreadingModel"="Apartment"
+
+[HKEY_LOCAL_MACHINE\Software\Classes\CLSID\{35786D3C-B075-49B9-88DD-029876E11C01}\DefaultIcon]
+@="C:\\Windows\\System32\\wpdshext.dll,-1"
+
+[HKEY_LOCAL_MACHINE\Software\Classes\CLSID\{35786D3C-B075-49B9-88DD-029876E11C01}\ShellFolder]
+"Attributes"=dword:a0100000
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{35786D3C-B075-49B9-88DD-029876E11C01}]
+@="Portable Devices"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\DelegateFolders\{35786D3C-B075-49B9-88DD-029876E11C01}]
+@="Portable Devices"

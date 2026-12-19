@@ -1,0 +1,143 @@
+shell32: This PC in groups, and no Control Panel in it
+
+As in Windows 10 and 11: This PC's folders under "Folders", its drives under
+"Devices and drives" (list view groups, comctl32 0132). Control Panel is not
+listed in This PC any more (SFGAO_NONENUMERATED); its path still opens it.
+---
+--- a/dll/win32/shell32/CDefView.cpp
++++ b/dll/win32/shell32/CDefView.cpp
+@@ -327,6 +327,9 @@
+     struct { int iImage, size; HICON icon; } m_TileIcons[64] = {};
+     BOOL m_ViewModeOwn = FALSE;   /* the view mode came from this folder's own saved state */
+     BOOL m_ViewModeTiles = FALSE; /* ... saved since tiles came (ArcticTiles) */
++    BOOL m_ThisPCGroups = FALSE;  /* This PC: its folders, then its devices and drives, in groups */
++    void UpdateGroups();
++    static int ThisPCGroup(PCUITEMID_CHILD pidl);
+     static INT CALLBACK ListViewCompareItems(LPARAM lParam1, LPARAM lParam2, LPARAM lpData);
+ 
+     HRESULT MapFolderColumnToListColumn(UINT FoldCol);
+@@ -1489,6 +1492,11 @@
+         lvItem.mask |= LVIF_STATE;
+         lvItem.state = GetItemAttributes(pidl, SFGAO_HIDDEN | SFGAO_GHOSTED) ? LVIS_CUT : 0;
+     }
++    if (m_ThisPCGroups)
++    {
++        lvItem.mask |= LVIF_GROUPID;
++        lvItem.iGroupId = ThisPCGroup(pidl);
++    }
+ 
+     return m_ListView.InsertItem(&lvItem);
+ }
+@@ -4172,6 +4180,7 @@
+     if (!m_ListView)
+         return;
+     Shell_GetImageLists(&big_icons, &small_icons);
++    UpdateGroups();
+     if (m_FolderSettings.ViewMode == FVM_TILE)
+     {
+         HDC hdc = ::GetDC(m_ListView);
+@@ -4201,6 +4210,57 @@
+     }
+ }
+ 
++/* Arctic: This PC as in Windows 10 and 11, its items in two groups: "Folders"
++ * (the user's folders), then "Devices and drives" */
++enum { THISPC_GROUP_FOLDERS = 1, THISPC_GROUP_DEVICES = 2 };
++
++int CDefView::ThisPCGroup(PCUITEMID_CHILD pidl)
++{
++    return _ILIsDrive(pidl) ? THISPC_GROUP_DEVICES : THISPC_GROUP_FOLDERS;
++}
++
++void CDefView::UpdateGroups()
++{
++    CComPtr<IPersist> persist;
++    CLSID clsid;
++
++    if (!m_ListView || m_ThisPCGroups || IsDesktop() || !m_pSFParent ||
++        FAILED(m_pSFParent->QueryInterface(IID_PPV_ARG(IPersist, &persist))) ||
++        FAILED(persist->GetClassID(&clsid)) || clsid != CLSID_MyComputer)
++        return;
++
++    static const struct { int id; UINT name; } groups[] =
++    {
++        { THISPC_GROUP_FOLDERS, IDS_THISPC_GROUP_FOLDERS },
++        { THISPC_GROUP_DEVICES, IDS_THISPC_GROUP_DEVICES },
++    };
++    for (UINT i = 0; i < _countof(groups); i++)
++    {
++        WCHAR name[128] = L"";
++        LVGROUP group = { sizeof(group) };
++
++        LoadStringW(shell32_hInstance, groups[i].name, name, _countof(name));
++        group.mask = LVGF_HEADER | LVGF_GROUPID;
++        group.pszHeader = name;
++        group.iGroupId = groups[i].id;
++        m_ListView.SendMessage(LVM_INSERTGROUP, -1, (LPARAM)&group);
++    }
++    m_ListView.SendMessage(LVM_ENABLEGROUPVIEW, TRUE, 0);
++    m_ThisPCGroups = TRUE;
++
++    /* the items there already */
++    for (int i = 0; i < m_ListView.GetItemCount(); i++)
++    {
++        LVITEMW item = { LVIF_GROUPID, i };
++        PCUITEMID_CHILD pidl = _PidlByItem(i);
++
++        if (!pidl)
++            continue;
++        item.iGroupId = ThisPCGroup(pidl);
++        m_ListView.SetItem(&item);
++    }
++}
++
+ /* an item's icon at a tile's size, kept by its index in the system image list */
+ HICON CDefView::TileIcon(int iImage, PCUITEMID_CHILD pidl, int size)
+ {
+--- a/dll/win32/shell32/folders/CDrivesFolder.cpp
++++ b/dll/win32/shell32/folders/CDrivesFolder.cpp
+@@ -714,8 +714,9 @@
+ static const DWORD dwComputerAttributes =
+     SFGAO_CANRENAME | SFGAO_CANDELETE | SFGAO_HASPROPSHEET | SFGAO_DROPTARGET |
+     SFGAO_FILESYSANCESTOR | SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_CANLINK;
++/* Arctic: not listed in This PC, as in Windows 10 and 11; its path still works */
+ static const DWORD dwControlPanelAttributes =
+-    SFGAO_HASSUBFOLDER | SFGAO_FOLDER | SFGAO_CANLINK;
++    SFGAO_HASSUBFOLDER | SFGAO_FOLDER | SFGAO_CANLINK | SFGAO_NONENUMERATED;
+ static const DWORD dwDriveAttributes =
+     SFGAO_HASSUBFOLDER | SFGAO_FILESYSTEM | SFGAO_FOLDER | SFGAO_FILESYSANCESTOR |
+     SFGAO_DROPTARGET | SFGAO_HASPROPSHEET | SFGAO_CANRENAME | SFGAO_CANLINK | SFGAO_CANCOPY;
+--- a/dll/win32/shell32/shresdef.h
++++ b/dll/win32/shell32/shresdef.h
+@@ -901,6 +901,9 @@
+ #define IDS_DESKICON_AUTOARRANGE 21943
+ #define IDS_DESKICON_ALIGN       21944
+ 
++#define IDS_THISPC_GROUP_FOLDERS 21950 /* Arctic: This PC's groups */
++#define IDS_THISPC_GROUP_DEVICES 21951
++
+ #define IDI_SHELL_DELETE5 16721
+ 
+ /*
+--- a/dll/win32/shell32/lang/en-US.rc
++++ b/dll/win32/shell32/lang/en-US.rc
+@@ -775,6 +775,8 @@
+     IDS_SHV_COLUMN_DISK_CAPACITY "Total Size"
+     IDS_SHV_COLUMN_DISK_AVAILABLE "Free Space"
+     IDS_DRIVE_FREE_OF "%s free of %s"
++    IDS_THISPC_GROUP_FOLDERS "Folders"
++    IDS_THISPC_GROUP_DEVICES "Devices and drives"
+     IDS_SHV_COLUMN_OWNER "Owner"
+     IDS_SHV_COLUMN_GROUP "Group"
+     IDS_SHV_COLUMN_FILENAME "Filename"
+--- a/dll/win32/shell32/lang/uk-UA.rc
++++ b/dll/win32/shell32/lang/uk-UA.rc
+@@ -775,6 +775,8 @@
+     IDS_SHV_COLUMN_DISK_CAPACITY "Розмір"
+     IDS_SHV_COLUMN_DISK_AVAILABLE "Вільний Розмір"
+     IDS_DRIVE_FREE_OF "%s вільно з %s"
++    IDS_THISPC_GROUP_FOLDERS "Папки"
++    IDS_THISPC_GROUP_DEVICES "Пристрої та диски"
+     IDS_SHV_COLUMN_OWNER "Власник"
+     IDS_SHV_COLUMN_GROUP "Група"
+     IDS_SHV_COLUMN_FILENAME "Ім'я файла"
