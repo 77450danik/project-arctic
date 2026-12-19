@@ -5,6 +5,7 @@ EXPORTS
     ArcticHtmlSetRect
     ArcticHtmlGetWindow
     ArcticHtmlNavigate
+    ArcticHtmlStop
     ArcticHtmlGetTitle
     ArcticHtmlOnGpu
     ArcticHtmlRenderToFile

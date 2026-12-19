@@ -474,6 +474,7 @@ void view_destroy( struct arctic_html_view *view );
 void view_set_rect( struct arctic_html_view *view, const RECT *rect );
 HWND view_window( struct arctic_html_view *view );
 HRESULT view_navigate( struct arctic_html_view *view, const WCHAR *url );
+void view_stop( struct arctic_html_view *view );
 HRESULT view_title( struct arctic_html_view *view, WCHAR *buffer, UINT count );
 BOOL view_on_gpu( struct arctic_html_view *view );
 

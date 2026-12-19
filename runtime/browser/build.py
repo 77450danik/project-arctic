@@ -315,6 +315,9 @@ def build(args):
     res = os.path.join(obj_dir, "iexplore", "iexplore.res.o")
     rc_inputs = [rc, os.path.join(frame_dir, "resource.h"), os.path.join(frame_dir, "iexplore.manifest"),
                  os.path.abspath(__file__)]     # the flags above are here
+    res_dir = os.path.join(frame_dir, "res")
+    if os.path.isdir(res_dir):
+        rc_inputs += [os.path.join(res_dir, f) for f in sorted(os.listdir(res_dir))]
     if newer(res, rc_inputs):
         # UTF-8: llvm-windres loses the .rc's own #pragma code_page in its preprocessing
         run([windres, "--codepage=65001", "--input-format=rc", "--output-format=coff", "-I", frame_dir,

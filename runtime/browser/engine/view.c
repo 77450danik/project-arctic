@@ -147,6 +147,7 @@ static void start_loading( struct arctic_html_view *view, struct post_data *post
     lstrcpynW( job->url, view->url, ARRAY_SIZE(job->url) );
     if (post) job->post = *post;    /* the job owns it now */
     view->loading = TRUE;
+    if (view->host) PostMessageW( view->host, ARCTIC_HTML_WM_LOADING, TRUE, 0 );
     swprintf( status, ARRAY_SIZE(status), L"Завантаження %s…", view->url );
     tell_host( view, ARCTIC_HTML_WM_STATUS, status );
     if ((thread = CreateThread( NULL, 0, loader, job, 0, NULL ))) CloseHandle( thread );
@@ -399,6 +400,7 @@ static void install( struct arctic_html_view *view, struct document *doc )
     view->hover = view->pressed = NULL;
     view->relayout = TRUE;
     view->loading = FALSE;
+    if (view->host) PostMessageW( view->host, ARCTIC_HTML_WM_LOADING, FALSE, 0 );
     if (doc)
     {
         lstrcpynW( view->url, doc->url, ARRAY_SIZE(view->url) );
@@ -1386,6 +1388,15 @@ HRESULT view_navigate( struct arctic_html_view *view, const WCHAR *url )
     lstrcpynW( view->url, url, ARRAY_SIZE(view->url) );
     start_loading( view, NULL );
     return S_OK;
+}
+
+void view_stop( struct arctic_html_view *view )
+{
+    if (!view || !view->loading) return;
+    InterlockedIncrement( &view->navigation );
+    view->loading = FALSE;
+    tell_host( view, ARCTIC_HTML_WM_STATUS, L"Зупинено" );
+    if (view->host) PostMessageW( view->host, ARCTIC_HTML_WM_LOADING, FALSE, 0 );
 }
 
 HRESULT view_title( struct arctic_html_view *view, WCHAR *buffer, UINT count )

@@ -40,12 +40,15 @@ typedef struct arctic_html_view *ARCTIC_HTML_VIEW;
 #define ARCTIC_HTML_WM_STATUS   (WM_APP + 0x102)
 /* where the page is at the end, after redirects; LPARAM is a WCHAR * */
 #define ARCTIC_HTML_WM_LOCATION (WM_APP + 0x103)
+/* sent when loading starts (WPARAM TRUE) or ends / stops (WPARAM FALSE) */
+#define ARCTIC_HTML_WM_LOADING  (WM_APP + 0x104)
 
 HRESULT WINAPI ArcticHtmlCreateView( HWND parent, const RECT *rect, ARCTIC_HTML_VIEW *view );
 void WINAPI ArcticHtmlDestroyView( ARCTIC_HTML_VIEW view );
 void WINAPI ArcticHtmlSetRect( ARCTIC_HTML_VIEW view, const RECT *rect );
 HWND WINAPI ArcticHtmlGetWindow( ARCTIC_HTML_VIEW view );
 HRESULT WINAPI ArcticHtmlNavigate( ARCTIC_HTML_VIEW view, const WCHAR *url );
+void WINAPI ArcticHtmlStop( ARCTIC_HTML_VIEW view );
 HRESULT WINAPI ArcticHtmlGetTitle( ARCTIC_HTML_VIEW view, WCHAR *buffer, UINT count );
 /* TRUE while the engine presents through Vulkan, FALSE on the software path */
 BOOL WINAPI ArcticHtmlOnGpu( ARCTIC_HTML_VIEW view );

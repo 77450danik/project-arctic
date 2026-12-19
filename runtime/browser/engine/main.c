@@ -63,6 +63,11 @@ HRESULT WINAPI ArcticHtmlNavigate( ARCTIC_HTML_VIEW view, const WCHAR *url )
     return view_navigate( view, url );
 }
 
+void WINAPI ArcticHtmlStop( ARCTIC_HTML_VIEW view )
+{
+    view_stop( view );
+}
+
 HRESULT WINAPI ArcticHtmlGetTitle( ARCTIC_HTML_VIEW view, WCHAR *buffer, UINT count )
 {
     return view_title( view, buffer, count );

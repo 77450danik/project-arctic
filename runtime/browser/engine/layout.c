@@ -2269,6 +2269,10 @@ static void place_absolute( struct layout *ctx, const struct deferred *entry, fl
             if (measure)
             {
                 *measure = *copy;
+                measure->width.unit = LEN_AUTO;
+                measure->margin[1].unit = measure->margin[3].unit = LEN_PX;
+                measure->margin[1].value = mr;
+                measure->margin[3].value = ml;
                 measure->text_align = ALIGN_LEFT;
                 mark_at( ctx, &from );
                 ctx->list->stack = entry->stack;
@@ -2284,7 +2288,10 @@ static void place_absolute( struct layout *ctx, const struct deferred *entry, fl
                 for (unsigned int i = from.controls; i < now.controls; i++)
                     right = max( right, (float)ctx->list->controls[i].rect.right );
                 truncate_list( ctx, &from );
-                copy->width.value = ceilf( min( right - inner, copy->width.value ) );
+                if (lxb_dom_element_tag_id( entry->element ) == LXB_TAG_IMG)
+                    copy->width.value = max( 0, ctx->last_width - frame_h );
+                else
+                    copy->width.value = ceilf( min( right - inner, copy->width.value ) );
             }
         }
     }
